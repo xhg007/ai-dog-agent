@@ -1,5 +1,6 @@
-import { Activity, FolderOpen, MessageSquare, Plus, Settings, X } from 'lucide-react'
+import { Activity, Check, FolderOpen, MessageSquare, Plus, Settings, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ObservabilityService } from '../../bindings/ai-dog-agent/internal/service/index.js'
@@ -12,12 +13,15 @@ interface Props {
   threads: ThreadInfo[]
   activeId: string
   wsPath: string
+  workspaces: string[]
   sideView: SideView
   onSideView: (v: SideView) => void
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
   onBrowseWorkspace: () => void
+  onSelectWorkspace: (path: string) => void
+  onRemoveWorkspace: (path: string) => void
   onOpenSettings: () => void
 }
 
@@ -36,7 +40,7 @@ function timeLabel(ms: number): string {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
-export default function Sidebar({ threads, activeId, wsPath, sideView, onSideView, onSelect, onNew, onDelete, onBrowseWorkspace, onOpenSettings }: Props) {
+export default function Sidebar({ threads, activeId, wsPath, workspaces, sideView, onSideView, onSelect, onNew, onDelete, onBrowseWorkspace, onSelectWorkspace, onRemoveWorkspace, onOpenSettings }: Props) {
   // 观测窗口由 Go 侧创建/聚焦；打开失败不应打断主窗口（错误已由 Wails 统一记录）
   const openObservability = () => {
     void ObservabilityService.OpenWindow().catch(() => { /* 忽略 */ })
@@ -56,15 +60,41 @@ export default function Sidebar({ threads, activeId, wsPath, sideView, onSideVie
 
       <div className="side-section">
         <div className="side-label">项目</div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="outline" size="sm" className="w-full justify-start gap-2 px-3" onClick={onBrowseWorkspace} aria-label={`切换项目目录：${wsPath || '未选择'}`}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="w-full justify-start gap-2 px-3" aria-label={`切换项目目录：${wsPath || '未选择'}`}>
               <FolderOpen className="size-3.5 text-primary" />
               <span className="truncate font-normal">{wsPath ? shortPath(wsPath) : '选择项目目录'}</span>
             </Button>
-          </TooltipTrigger>
-          <TooltipContent side="right">{wsPath || '选择项目目录'}</TooltipContent>
-        </Tooltip>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64">
+            <DropdownMenuLabel>最近项目</DropdownMenuLabel>
+            {workspaces.length === 0 && <DropdownMenuItem disabled>还没有项目记录</DropdownMenuItem>}
+            <div className="ws-list">
+              {workspaces.map(p => (
+                <div className="ws-item" key={p}>
+                  <button type="button" className="ws-select" title={p} onClick={() => onSelectWorkspace(p)}>
+                    <Check className={`ws-check${p === wsPath ? ' on' : ''}`} />
+                    <span className="truncate">{shortPath(p)}</span>
+                  </button>
+                  {p !== wsPath && (
+                    <button
+                      type="button"
+                      className="ws-remove"
+                      title="从列表移除"
+                      aria-label={`从列表移除 ${shortPath(p)}`}
+                      onClick={() => onRemoveWorkspace(p)}
+                    ><X className="size-3" /></button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onBrowseWorkspace}>
+              <FolderOpen className="size-3.5" /> 选择其他目录…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div className="side-section threads-section">

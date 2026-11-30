@@ -58,6 +58,7 @@ type chatSession struct {
 	running       bool
 	currentTaskID string                  // 当前轮次的任务 ID（M5）
 	title         string                  // 线程标题（取首条用户消息摘要）
+	wsPath        string                  // 创建会话时绑定的工作区（切换线程时据此切换项目）
 	modelName     string                  // 构建 Agent 时使用的主模型显示名（chat_started 事件上报）
 	modelCfg      config.ModelConfig      // 实际主模型配置（用量按真实模型归因）
 	limits        Limits                  // 本轮执行上限（主 Agent 默认 + 项目覆盖）
@@ -76,6 +77,8 @@ type SessionInfo struct {
 	CreatedAt  int64  `json:"createdAt"`  // Unix 毫秒
 	LastActive int64  `json:"lastActive"` // Unix 毫秒
 	Running    bool   `json:"running"`
+	// WorkspacePath 会话绑定的工作区（旧会话为空，前端回退到当前工作区）。
+	WorkspacePath string `json:"workspacePath,omitempty"`
 }
 
 // NewChatService 创建服务实例，并从 sessionDir 恢复历史会话。
@@ -142,7 +145,11 @@ func (s *ChatService) NewSession() string {
 	agentID := uuid.NewString() // 占位；首次构建 Agent 时固化为随项目的稳定 ID（identity.go）
 	now := time.Now()
 	s.mu.Lock()
-	s.sessions[id] = &chatSession{id: id, agentID: agentID, createdAt: now, lastActive: now}
+	wsPath := ""
+	if s.ws != nil {
+		wsPath = s.ws.Root()
+	}
+	s.sessions[id] = &chatSession{id: id, agentID: agentID, wsPath: wsPath, createdAt: now, lastActive: now}
 	s.persistLocked(s.sessions[id])
 	s.mu.Unlock()
 	return id
@@ -155,11 +162,12 @@ func (s *ChatService) ListSessions() []SessionInfo {
 	list := make([]SessionInfo, 0, len(s.sessions))
 	for _, sess := range s.sessions {
 		list = append(list, SessionInfo{
-			ID:         sess.id,
-			Title:      sess.title,
-			CreatedAt:  sess.createdAt.UnixMilli(),
-			LastActive: sess.lastActive.UnixMilli(),
-			Running:    sess.running,
+			ID:            sess.id,
+			Title:         sess.title,
+			CreatedAt:     sess.createdAt.UnixMilli(),
+			LastActive:    sess.lastActive.UnixMilli(),
+			Running:       sess.running,
+			WorkspacePath: sess.wsPath,
 		})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].LastActive > list[j].LastActive })

@@ -144,7 +144,8 @@ type Config struct {
 	Providers      []ProviderConfig  `json:"providers,omitempty" yaml:"providers,omitempty"`
 	Models         []ModelConfig     `json:"models" yaml:"models"`
 	ActiveModelID  string            `json:"activeModelId" yaml:"activeModelId"`
-	WorkspacePath  string            `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"` // 上次使用的工作区
+	WorkspacePath  string            `json:"workspacePath,omitempty" yaml:"workspacePath,omitempty"`   // 上次使用的工作区
+	WorkspacePaths []string          `json:"workspacePaths,omitempty" yaml:"workspacePaths,omitempty"` // 已知工作区列表（最近使用在前）
 	Skills         []SkillConfig     `json:"skills" yaml:"skills"`
 	MCPServers     []MCPServerConfig `json:"mcpServers" yaml:"mcpServers"`
 	ShellWhitelist []string          `json:"shellWhitelist,omitempty" yaml:"shellWhitelist,omitempty"` // run_shell 允许的程序名（未配置时回退默认）

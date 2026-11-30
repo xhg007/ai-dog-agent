@@ -31,7 +31,61 @@ func (s *WorkspaceService) SetWorkspace(path string) error {
 	}
 	cfg := s.mgr.Get()
 	cfg.WorkspacePath = newRoot
+	cfg.WorkspacePaths = rememberWorkspace(cfg.WorkspacePaths, newRoot)
 	return s.mgr.Save(cfg)
+}
+
+// maxWorkspaces 已知工作区列表上限。
+const maxWorkspaces = 20
+
+// ListWorkspaces 返回已知工作区列表（当前工作区排最前，去重）。
+func (s *WorkspaceService) ListWorkspaces() []string {
+	cfg := s.mgr.Get()
+	out := make([]string, 0, len(cfg.WorkspacePaths)+1)
+	seen := make(map[string]bool, len(cfg.WorkspacePaths)+1)
+	if cur := s.ws.Root(); cur != "" {
+		out = append(out, cur)
+		seen[cur] = true
+	}
+	for _, p := range cfg.WorkspacePaths {
+		if p == "" || seen[p] {
+			continue
+		}
+		out = append(out, p)
+		seen[p] = true
+	}
+	return out
+}
+
+// RemoveWorkspace 从已知工作区列表移除（不改变当前激活的工作区）。
+func (s *WorkspaceService) RemoveWorkspace(path string) error {
+	cfg := s.mgr.Get()
+	kept := cfg.WorkspacePaths[:0]
+	for _, p := range cfg.WorkspacePaths {
+		if p != path {
+			kept = append(kept, p)
+		}
+	}
+	cfg.WorkspacePaths = kept
+	return s.mgr.Save(cfg)
+}
+
+// rememberWorkspace 把 root 放到列表最前并去重（最多 maxWorkspaces 个）。
+func rememberWorkspace(list []string, root string) []string {
+	if root == "" {
+		return list
+	}
+	out := make([]string, 0, len(list)+1)
+	out = append(out, root)
+	for _, p := range list {
+		if p != "" && p != root {
+			out = append(out, p)
+		}
+	}
+	if len(out) > maxWorkspaces {
+		out = out[:maxWorkspaces]
+	}
+	return out
 }
 
 // GetWorkspace 返回当前工作区路径（未设置为空串）。

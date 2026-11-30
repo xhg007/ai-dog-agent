@@ -20,6 +20,7 @@ export interface ThreadInfo {
   createdAt: number
   lastActive: number
   running: boolean
+  workspacePath?: string
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
@@ -38,6 +39,7 @@ function App() {
   const [threads, setThreads] = useState<ThreadInfo[]>([])
   const [activeId, setActiveId] = useState<string>('')
   const [wsPath, setWsPath] = useState<string>('')
+  const [workspaces, setWorkspaces] = useState<string[]>([])
   const [page, setPage] = useState<'chat' | 'settings'>('chat')
   const [sideView, setSideView] = useState<SideView>('threads')
   const [reviewTick, setReviewTick] = useState(0)
@@ -106,6 +108,44 @@ function App() {
     } catch { /* 忽略 */ }
   }, [])
 
+  const refreshWorkspaces = useCallback(async () => {
+    try {
+      const list = await WorkspaceService.ListWorkspaces()
+      setWorkspaces((list as string[]) ?? [])
+    } catch { /* 忽略 */ }
+  }, [])
+
+  // 切换线程时同步切换到该线程绑定的工作区（旧线程没有绑定则保持当前）。
+  const selectThread = async (id: string) => {
+    const target = threads.find(t => t.id === id)?.workspacePath
+    if (target && target !== wsPath) {
+      try {
+        await WorkspaceService.SetWorkspace(target)
+        setWsPath(target)
+        setReviewTick(v => v + 1)
+        refreshWorkspaces()
+      } catch { /* 项目路径不可用：保持当前工作区，线程仍切换 */ }
+    }
+    setActiveId(id)
+    setPage('chat')
+  }
+
+  const selectWorkspace = async (path: string) => {
+    try {
+      await WorkspaceService.SetWorkspace(path)
+      setWsPath(path)
+      setReviewTick(v => v + 1)
+      refreshWorkspaces()
+    } catch { /* 路径不可用 */ }
+  }
+
+  const removeWorkspace = async (path: string) => {
+    try {
+      await WorkspaceService.RemoveWorkspace(path)
+      refreshWorkspaces()
+    } catch { /* 忽略 */ }
+  }
+
   // 首次加载/切换项目时检查 .aidog 信任状态；trusted 不打扰
   useEffect(() => {
     if (!wsPath) return
@@ -156,6 +196,7 @@ function App() {
       }
     })
     WorkspaceService.GetWorkspace().then(setWsPath)
+    refreshWorkspaces()
     // 对账：恢复重启/重载前遗留的待审批请求
     ApprovalService.ListPending().then((pending: any[] | null) => {
       if (!pending?.length) return
@@ -206,7 +247,7 @@ function App() {
       }
     })
     return () => { off() }
-  }, [refreshThreads])
+  }, [refreshThreads, refreshWorkspaces])
 
   const newThread = async () => {
     const id = await ChatService.NewSession()
@@ -230,7 +271,7 @@ function App() {
     await ChatService.DeleteSession(id)
     const rest = threads.filter(t => t.id !== id)
     if (id === activeId) {
-      if (rest.length > 0) setActiveId(rest[0].id)
+      if (rest.length > 0) void selectThread(rest[0].id)
       else await newThread()
     }
     setThreads(rest)
@@ -270,7 +311,7 @@ function App() {
   const browseWorkspace = async () => {
     try {
       const p = await WorkspaceService.BrowseWorkspace()
-      if (p) { setWsPath(p); setReviewTick(t => t + 1) }
+      if (p) { setWsPath(p); setReviewTick(t => t + 1); refreshWorkspaces() }
     } catch { /* 用户取消 */ }
   }
 
@@ -312,10 +353,13 @@ function App() {
                     wsPath={wsPath}
                     sideView={sideView}
                     onSideView={setSideView}
-                    onSelect={id => { setActiveId(id); setPage('chat') }}
+                    onSelect={selectThread}
                     onNew={newThread}
                     onDelete={requestDeleteThread}
                     onBrowseWorkspace={browseWorkspace}
+                    onSelectWorkspace={selectWorkspace}
+                    onRemoveWorkspace={removeWorkspace}
+                    workspaces={workspaces}
                     onOpenSettings={openSettings}
                   />
                   <div

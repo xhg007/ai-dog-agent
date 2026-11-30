@@ -51,6 +51,9 @@ func (c *ConfigService) SaveConfig(cfg config.Config) error {
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		cfg.WorkspacePath = current.WorkspacePath
 	}
+	if cfg.WorkspacePaths == nil {
+		cfg.WorkspacePaths = current.WorkspacePaths
+	}
 	if cfg.TrustedProjects == nil {
 		cfg.TrustedProjects = current.TrustedProjects
 	}

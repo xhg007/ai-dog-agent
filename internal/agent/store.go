@@ -25,21 +25,23 @@ type StoredMessage struct {
 
 // sessionRecord 单个会话的内存快照（落盘时拆成 meta.json + messages.jsonl）。
 type sessionRecord struct {
-	ID         string          `json:"id"`
-	AgentID    string          `json:"agentId"`
-	Title      string          `json:"title"`
-	CreatedAt  int64           `json:"createdAt"`
-	LastActive int64           `json:"lastActive"`
-	Messages   []StoredMessage `json:"messages"`
+	ID            string          `json:"id"`
+	AgentID       string          `json:"agentId"`
+	Title         string          `json:"title"`
+	WorkspacePath string          `json:"workspacePath,omitempty"`
+	CreatedAt     int64           `json:"createdAt"`
+	LastActive    int64           `json:"lastActive"`
+	Messages      []StoredMessage `json:"messages"`
 }
 
 // sessionMeta 会话元数据（meta.json 内容）。
 type sessionMeta struct {
-	ID         string `json:"id"`
-	AgentID    string `json:"agentId"`
-	Title      string `json:"title"`
-	CreatedAt  int64  `json:"createdAt"`
-	LastActive int64  `json:"lastActive"`
+	ID            string `json:"id"`
+	AgentID       string `json:"agentId"`
+	Title         string `json:"title"`
+	WorkspacePath string `json:"workspacePath,omitempty"`
+	CreatedAt     int64  `json:"createdAt"`
+	LastActive    int64  `json:"lastActive"`
 }
 
 // sessionStore 以「会话目录 + 消息追加日志」持久化：
@@ -170,7 +172,8 @@ func (s *sessionStore) rewriteMessagesLocked(rec sessionRecord) error {
 func (s *sessionStore) writeMetaLocked(rec sessionRecord) error {
 	data, err := json.MarshalIndent(sessionMeta{
 		ID: rec.ID, AgentID: rec.AgentID, Title: rec.Title,
-		CreatedAt: rec.CreatedAt, LastActive: rec.LastActive,
+		WorkspacePath: rec.WorkspacePath,
+		CreatedAt:     rec.CreatedAt, LastActive: rec.LastActive,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -247,8 +250,9 @@ func (s *sessionStore) loadDirLocked(id string) (*sessionRecord, error) {
 	s.appended[meta.ID] = len(msgs)
 	return &sessionRecord{
 		ID: meta.ID, AgentID: meta.AgentID, Title: meta.Title,
-		CreatedAt: meta.CreatedAt, LastActive: meta.LastActive,
-		Messages: msgs,
+		WorkspacePath: meta.WorkspacePath,
+		CreatedAt:     meta.CreatedAt, LastActive: meta.LastActive,
+		Messages:      msgs,
 	}, nil
 }
 
@@ -353,6 +357,7 @@ func (s *ChatService) restoreSessions() error {
 	for _, rec := range recs {
 		s.sessions[rec.ID] = &chatSession{
 			id: rec.ID, agentID: rec.AgentID, title: rec.Title,
+			wsPath:    rec.WorkspacePath,
 			createdAt: time.UnixMilli(rec.CreatedAt), lastActive: time.UnixMilli(rec.LastActive),
 			messages: append([]StoredMessage(nil), rec.Messages...),
 		}
@@ -375,8 +380,9 @@ func (s *ChatService) GetMessages(sessionID string) []StoredMessage {
 func (s *ChatService) snapshotLocked(sess *chatSession) sessionRecord {
 	return sessionRecord{
 		ID: sess.id, AgentID: sess.agentID, Title: sess.title,
-		CreatedAt: sess.createdAt.UnixMilli(), LastActive: sess.lastActive.UnixMilli(),
-		Messages: append([]StoredMessage(nil), sess.messages...),
+		WorkspacePath: sess.wsPath,
+		CreatedAt:     sess.createdAt.UnixMilli(), LastActive: sess.lastActive.UnixMilli(),
+		Messages:      append([]StoredMessage(nil), sess.messages...),
 	}
 }
 
