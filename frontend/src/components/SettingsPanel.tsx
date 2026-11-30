@@ -96,6 +96,8 @@ interface AppConfig {
   mcpServers: MCPServerConfig[]
   shellWhitelist: string[]
   agentSmithAuto?: boolean
+  // Telemetry OpenTelemetry tracing 配置（FR-5.5）。
+  telemetry?: { enabled?: boolean; endpoint?: string; insecure?: boolean }
   // 工具目录：由后端 GetConfig 填充，供 Agent 配置页多选（不落盘）。
   toolCatalog?: ToolOption[]
 }
@@ -106,7 +108,7 @@ interface ToolOption {
   group?: string
 }
 
-type Tab = 'models' | 'skills' | 'mcp' | 'project' | 'appearance' | 'security' | 'usage'
+type Tab = 'models' | 'skills' | 'mcp' | 'project' | 'appearance' | 'security' | 'usage' | 'telemetry'
 
 interface DailyUsageRow { date: string; calls: number; inputTokens: number; outputTokens: number; costTotal: number }
 
@@ -652,6 +654,7 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
     { id: 'project', label: `项目设置 (Agent ${agents.length})` },
     { id: 'appearance', label: '外观' },
     { id: 'security', label: '安全' },
+    { id: 'telemetry', label: '可观测性' },
     { id: 'usage', label: '用量' },
   ]
 
@@ -1285,6 +1288,36 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                 onKeyDown={e => { if (e.key === 'Enter') addWhitelistEntry() }}
               />
               <Button variant="secondary" size="sm" onClick={addWhitelistEntry}>添加</Button>
+            </div>
+          </>
+        )}
+
+        {tab === 'telemetry' && (
+          <>
+            <h3>OpenTelemetry Tracing</h3>
+            <p className="hint">
+              启用后，LLM 调用与工具执行会生成 span，并通过 OTLP/HTTP 导出到 collector（FR-5.5）。
+              未启用时使用 noop provider，不产生额外开销。修改后需重启应用生效。
+            </p>
+            <Label>启用 tracing</Label>
+            <div className="row-actions">
+              <Switch
+                checked={!!cfg.telemetry?.enabled}
+                onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), enabled: v } })}
+              />
+            </div>
+            <Label>OTLP Endpoint</Label>
+            <Input
+              placeholder="localhost:4318"
+              value={cfg.telemetry?.endpoint ?? ''}
+              onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
+            />
+            <Label>明文 HTTP（本地 collector）</Label>
+            <div className="row-actions">
+              <Switch
+                checked={cfg.telemetry?.insecure ?? true}
+                onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), insecure: v } })}
+              />
             </div>
           </>
         )}

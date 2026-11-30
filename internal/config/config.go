@@ -153,12 +153,21 @@ type Config struct {
 	ToolCatalog []ToolOption `json:"toolCatalog,omitempty" yaml:"-"`
 	// AgentSmithAuto 任务失败/取消后自动运行 agent-smith（默认关闭）。
 	AgentSmithAuto bool `json:"agentSmithAuto,omitempty" yaml:"agentSmithAuto,omitempty"`
+	// Telemetry OpenTelemetry tracing 配置（FR-5.5，默认关闭）。
+	Telemetry TelemetryConfig `json:"telemetry,omitempty" yaml:"telemetry,omitempty"`
 	// TrustedProjects 已确认信任的项目根（绝对路径，已规范化）。
 	TrustedProjects []string `json:"trustedProjects,omitempty" yaml:"trustedProjects,omitempty"`
 	// BlockedProjects 审计高危自动拉黑的项目根（绝对路径）。
 	BlockedProjects []string `json:"blockedProjects,omitempty" yaml:"blockedProjects,omitempty"`
 	// Project 项目级配置（运行时合并视图，不写入全局 config.yml）。
 	Project *ProjectConfig `json:"-" yaml:"-"`
+}
+
+// TelemetryConfig OpenTelemetry tracing 配置（FR-5.5）。
+type TelemetryConfig struct {
+	Enabled  bool   `json:"enabled" yaml:"enabled"`
+	Endpoint string `json:"endpoint,omitempty" yaml:"endpoint,omitempty"` // OTLP/HTTP，默认 localhost:4318
+	Insecure bool   `json:"insecure,omitempty" yaml:"insecure,omitempty"` // 明文 HTTP（本地 collector）
 }
 
 // Manager 配置管理器，线程安全。

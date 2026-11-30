@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"ai-dog-agent/internal/service"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
+	"ai-dog-agent/internal/telemetry"
 	"ai-dog-agent/internal/workspace"
 )
 
@@ -45,6 +47,16 @@ func run() error {
 	if err := logging.Setup(filepath.Join(cfgDir, "logs")); err != nil {
 		return fmt.Errorf("初始化日志失败: %w", err)
 	}
+
+	// OpenTelemetry tracing（FR-5.5）：默认关闭；启用后 LLM/Tool 节点自动产生 span。
+	tcfg := cfgMgr.Get().Telemetry
+	shutdownTracing, terr := telemetry.Setup(context.Background(), telemetry.Config{
+		Enabled: tcfg.Enabled, Endpoint: tcfg.Endpoint, Insecure: tcfg.Insecure, Service: "ai-dog-agent",
+	})
+	if terr != nil {
+		slog.Warn("初始化 OpenTelemetry tracing 失败（继续运行）", "err", terr)
+	}
+	defer shutdownTracing(context.Background())
 
 	// 工作区（从配置恢复上次使用）
 	wsMgr := workspace.New()

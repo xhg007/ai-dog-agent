@@ -10,12 +10,16 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/callbacks"
 	"github.com/cloudwego/eino/components"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"ai-dog-agent/internal/eventbus"
 	"ai-dog-agent/internal/store"
@@ -72,6 +76,8 @@ func RegisterObsHandler(tasks *task.Manager, price PriceFunc) {
 
 func newObsHandler(tasks *task.Manager) callbacks.Handler {
 	b := callbacks.NewHandlerBuilder()
+	// 未启用 tracing 时 tracer.Start 返回 noop span，End/SetAttributes 均为空操作。
+	tracer := otel.Tracer("ai-dog-agent")
 
 	// ---- OnEnd：ChatModel（非流式 usage 采集）与 Tool（after checkpoint）共用一个 fn
 	//（HandlerBuilder 的 OnEndFn 后设覆盖先设，必须合并）----
@@ -79,6 +85,7 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 		if info == nil {
 			return ctx
 		}
+		span := spanFromCtx(ctx)
 		switch info.Component {
 		case components.ComponentOfChatModel:
 			if mo := model.ConvCallbackOutput(output); mo != nil {
@@ -86,22 +93,33 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 				if oi != nil && oi.Exec != nil {
 					oi.Exec.AddLLM(mo.TokenUsage, oi.PriceIn, oi.PriceOut)
 				}
+				if span != nil && mo.TokenUsage != nil {
+					span.SetAttributes(
+						attribute.Int64("gen_ai.usage.input_tokens", int64(mo.TokenUsage.PromptTokens)),
+						attribute.Int64("gen_ai.usage.output_tokens", int64(mo.TokenUsage.CompletionTokens)),
+					)
+				}
 				recordModelUsage(tasks, oi, info, mo.TokenUsage)
 			}
 		case components.ComponentOfTool:
 			oi := obsFromCtx(ctx)
-			if oi == nil || tasks == nil || oi.TaskID == "" {
-				return ctx
-			}
 			result := ""
 			if tout := tool.ConvCallbackOutput(output); tout != nil {
 				result = tout.Response
 			}
-			seq := tasks.NextCheckpointSeq(oi.TaskID)
-			tasks.AppendCheckpoint(store.Checkpoint{
-				TaskID: oi.TaskID, Seq: seq, Phase: "after",
-				ToolName: info.Name, ToolResult: result,
-			})
+			if span != nil {
+				span.SetAttributes(attribute.String("tool.result", truncateAttr(result, 2048)))
+			}
+			if oi != nil && tasks != nil && oi.TaskID != "" {
+				seq := tasks.NextCheckpointSeq(oi.TaskID)
+				tasks.AppendCheckpoint(store.Checkpoint{
+					TaskID: oi.TaskID, Seq: seq, Phase: "after",
+					ToolName: info.Name, ToolResult: result,
+				})
+			}
+		}
+		if span != nil {
+			span.End()
 		}
 		return ctx
 	})
@@ -117,6 +135,7 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 			return ctx
 		}
 		oi := obsFromCtx(ctx)
+		span := spanFromCtx(ctx)
 		var waiter *asyncWaiter
 		if oi != nil {
 			waiter = oi.Usage
@@ -143,6 +162,15 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 			if oi != nil && oi.Exec != nil {
 				oi.Exec.AddLLM(usage, oi.PriceIn, oi.PriceOut)
 			}
+			if span != nil {
+				if usage != nil {
+					span.SetAttributes(
+						attribute.Int64("gen_ai.usage.input_tokens", int64(usage.PromptTokens)),
+						attribute.Int64("gen_ai.usage.output_tokens", int64(usage.CompletionTokens)),
+					)
+				}
+				span.End()
+			}
 			recordModelUsage(tasks, oi, info, usage)
 		}()
 		return ctx
@@ -150,29 +178,61 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 
 	// ---- Tool：执行前（before checkpoint + tool_call 事件）----
 	b.OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, input callbacks.CallbackInput) context.Context {
-		if info == nil || info.Component != components.ComponentOfTool {
+		if info == nil {
 			return ctx
 		}
 		oi := obsFromCtx(ctx)
-		if oi != nil && oi.Exec != nil {
-			oi.Exec.AddToolCall()
-		}
-		if oi == nil || tasks == nil || oi.TaskID == "" {
+		switch info.Component {
+		case components.ComponentOfChatModel:
+			attrs := []attribute.KeyValue{attribute.String("gen_ai.operation.name", "chat")}
+			if oi != nil {
+				attrs = append(attrs,
+					attribute.String("gen_ai.request.model", oi.ModelName),
+					attribute.String("ai.agent.id", oi.AgentID),
+					attribute.String("ai.session.id", oi.SessionID),
+					attribute.String("ai.task.id", oi.TaskID),
+				)
+			}
+			sctx, span := tracer.Start(ctx, "chat", trace.WithAttributes(attrs...))
+			return withSpan(sctx, span)
+
+		case components.ComponentOfTool:
+			if oi != nil && oi.Exec != nil {
+				oi.Exec.AddToolCall()
+			}
+			tin := tool.ConvCallbackInput(input)
+			args := ""
+			if tin != nil {
+				args = tin.ArgumentsInJSON
+			}
+			attrs := []attribute.KeyValue{
+				attribute.String("gen_ai.operation.name", "tool"),
+				attribute.String("tool.name", info.Name),
+				attribute.String("tool.args", truncateAttr(args, 2048)),
+			}
+			if oi != nil {
+				attrs = append(attrs,
+					attribute.String("ai.agent.id", oi.AgentID),
+					attribute.String("ai.session.id", oi.SessionID),
+					attribute.String("ai.task.id", oi.TaskID),
+				)
+			}
+			sctx, span := tracer.Start(ctx, "tool "+info.Name, trace.WithAttributes(attrs...))
+			ctx = withSpan(sctx, span)
+
+			if oi == nil || tasks == nil || oi.TaskID == "" {
+				return ctx
+			}
+			seq := tasks.NextCheckpointSeq(oi.TaskID)
+			tasks.Emit(oi.SessionID, oi.TaskID, eventbus.EvToolCall, eventbus.ToolCallData{
+				TaskID: oi.TaskID, AgentID: oi.AgentID, Tool: info.Name, Args: args,
+			})
+			tasks.AppendCheckpoint(store.Checkpoint{
+				TaskID: oi.TaskID, Seq: seq, Phase: "before",
+				ToolName: info.Name, ToolArgs: args, Messages: oi.Snapshot,
+			})
 			return ctx
 		}
-		tin := tool.ConvCallbackInput(input)
-		args := ""
-		if tin != nil {
-			args = tin.ArgumentsInJSON
-		}
-		seq := tasks.NextCheckpointSeq(oi.TaskID)
-		tasks.Emit(oi.SessionID, oi.TaskID, eventbus.EvToolCall, eventbus.ToolCallData{
-			TaskID: oi.TaskID, AgentID: oi.AgentID, Tool: info.Name, Args: args,
-		})
-		tasks.AppendCheckpoint(store.Checkpoint{
-			TaskID: oi.TaskID, Seq: seq, Phase: "before",
-			ToolName: info.Name, ToolArgs: args, Messages: oi.Snapshot,
-		})
 		return ctx
 	})
 
@@ -206,4 +266,29 @@ func recordModelUsage(tasks *task.Manager, oi *obsInfo, info *callbacks.RunInfo,
 		CostIn: data.CostIn, CostOut: data.CostOut,
 		CreatedAt: time.Now(),
 	})
+}
+
+type spanKey struct{}
+
+// withSpan 把本组件创建的 span 存入 ctx，供 OnEnd 精确结束（避免误结束父 span）。
+func withSpan(ctx context.Context, s trace.Span) context.Context {
+	return context.WithValue(ctx, spanKey{}, s)
+}
+
+// spanFromCtx 取回本组件在 OnStart 创建的 span；未创建时返回 nil。
+func spanFromCtx(ctx context.Context) trace.Span {
+	s, _ := ctx.Value(spanKey{}).(trace.Span)
+	return s
+}
+
+// truncateAttr 截断 span 属性值（避免超大参数/结果进入 tracing 后端）。
+func truncateAttr(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
