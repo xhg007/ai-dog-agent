@@ -228,6 +228,14 @@ func OrchestratorTools(ctx context.Context, ws *workspace.Manager, cm model.Base
 		return nil, fmt.Errorf("注册 run_shell 工具失败: %w", err)
 	}
 	toolList = append(toolList, shellTool)
+	// 程序化修复循环（FR-3.3/3.4）：需要审批通道才能写文件
+	if appr != nil {
+		fixTool, err := FixLoopTool(ws, cm, appr, backupRoot, sessionID, whitelist)
+		if err != nil {
+			return nil, fmt.Errorf("注册 run_fix_loop 工具失败: %w", err)
+		}
+		toolList = append(toolList, fixTool)
+	}
 	// 外部 MCP 工具（已包装 + 审批门）；连接失败时调用方只得到空列表
 	toolList = append(toolList, extraTools...)
 	return toolList, nil

@@ -24,22 +24,37 @@ import (
 //     进程内并发上限 1（shellSem）。
 //   - ctx 取消（用户中断）会同时撤销审批等待并终止子进程。
 func ShellRun(ctx context.Context, ws *workspace.Manager, whitelist []string, appr *approval.Manager, sessionID, command string) (string, error) {
-	if !ws.IsSet() {
-		return "", workspace.ErrNoWorkspace
-	}
-	fields, err := splitCommand(command)
+	text, code, err := ShellRunResult(ctx, ws, whitelist, appr, sessionID, command)
 	if err != nil {
 		return "", err
 	}
+	if code != 0 {
+		// 命令本身执行完成但返回非零：把完整输出交给模型分析
+		return "", fmt.Errorf("命令失败（退出码 %d）:\n%s", code, text)
+	}
+	return text, nil
+}
+
+// ShellRunResult 执行命令并返回输出与退出码；非零退出码不算错误，
+// err 仅表示无法执行（审批拒绝、超时、启动失败、命令解析失败）。
+// 供需要区分「验证失败」与「执行失败」的程序化工具（run_fix_loop）使用。
+func ShellRunResult(ctx context.Context, ws *workspace.Manager, whitelist []string, appr *approval.Manager, sessionID, command string) (string, int, error) {
+	if !ws.IsSet() {
+		return "", -1, workspace.ErrNoWorkspace
+	}
+	fields, err := splitCommand(command)
+	if err != nil {
+		return "", -1, err
+	}
 	if len(fields) == 0 {
-		return "", fmt.Errorf("命令为空")
+		return "", -1, fmt.Errorf("命令为空")
 	}
 	prog, args := fields[0], fields[1:]
 
 	allowed, needsApproval := classifyCommand(prog, args, whitelist)
 	if needsApproval || !allowed {
 		if appr == nil {
-			return "", fmt.Errorf("命令 %q 不在白名单内且无审批通道，已拒绝执行", prog)
+			return "", -1, fmt.Errorf("命令 %q 不在白名单内且无审批通道，已拒绝执行", prog)
 		}
 		preview := "命令: " + command
 		if !allowed {
@@ -48,18 +63,10 @@ func ShellRun(ctx context.Context, ws *workspace.Manager, whitelist []string, ap
 			preview += "\n（该子命令为写操作/超出只读范围，需要审批）"
 		}
 		if _, err := appr.RequestContext(ctx, sessionID, "run_shell", command, preview); err != nil {
-			return "", err
+			return "", -1, err
 		}
 	}
-	text, code, rerr := runCommand(ctx, ws, prog, args)
-	if rerr != nil {
-		return "", rerr
-	}
-	if code != 0 {
-		// 命令本身执行完成但返回非零：把完整输出交给模型分析
-		return "", fmt.Errorf("命令失败（退出码 %d）:\n%s", code, text)
-	}
-	return text, nil
+	return runCommand(ctx, ws, prog, args)
 }
 
 // runCommand 执行内核：并发限制、超时、输出截断。
