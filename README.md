@@ -16,13 +16,17 @@
 - **执行上限**：步骤、Token、时间、工具次数、预算、重试六项上限，由 Agent Runtime 统一计数并以结构化原因终止。
 - **项目级配置**：`.aidog/main.yml`（主 Agent 覆盖与项目 `agent_id`）、`mcp_servers.yml`、`skills.yml` 与全局配置在运行时合并，不写回全局。
 - **Skill 目录**：自动发现 `~/.agents/skills/<name>/SKILL.md` 与 `<项目>/.aidog/skills/<name>/SKILL.md`（项目目录需信任）；frontmatter 支持 `name` / `description` / `enabled`，正文作为指令；目录来源在设置页只读展示，不写回 YAML。
-- **后台 Meta Agent**：专职优化与创造子 Agent 配置（阶段 D，未实现）。
+- **后台 Meta Agent（agent-smith）**：根据失败/中断的任务事件与现有配置，优化或新增项目级 work agent（`.aidog/agents/*.yml`），写操作走审批。
 - **上下文前缀稳定**：系统提示词静态前缀在前、动态内容追加在后，保证提示词缓存命中。
 - **会话持久化**：会话元数据与消息历史按会话落盘 `%AppData%/ai-dog-agent/sessions/*.json`，关闭软件后线程列表与对话记录可恢复，并在后续轮次回放历史。
 - **配置**：设置页提供模型（OpenAI 兼容）、Skills、MCP Server 的可视化编辑；「项目设置」tab 统一编辑项目级子 Agent（`.aidog/agents/*.yml`，含预算与压缩）、主 Agent 覆盖、项目专属 MCP/Skill 与 `.aidog` 信任确认；启用项追加到主 Agent 动态上下文。
 - **模型预设**：设置页「添加预设」内置 DeepSeek / 通义千问 / 智谱 GLM / Kimi / 火山方舟 / 硅基流动 / OpenAI 的官方 Base URL 与候选模型（2026-11-27 按官方文档核对），添加后只需填写 API Key；模型 ID 仍可用「检测模型」刷新。
 - **代码检索**：tree-sitter 多语言符号索引（Go / TypeScript / TSX / JavaScript / Python / Rust / Java / C / C++ / C# / Kotlin / Swift / Ruby / PHP / Bash）；`search_code` 命中附带所属符号，新增 `search_symbols` 工具；按文件 mtime 增量刷新。
 - **devtools**：移植自 [go-dev-mcp](https://github.com/fpt/go-dev-mcp) 的 14 个只读工具（Go/Rust/Python 文档查询、目录树、文件检索、Markdown 标题、Go 包概览与代码检查）；配置中写 `tools: ["devtools"]` 一次启用整组，主 Agent 默认启用。
+- **审查面板**：展示工作区相对 HEAD 的 diff，或最近一次已完成任务相对其开始基线的累计 diff；支持复制与导出 .diff。
+- **自动修复循环**：`run_fix_loop` 在程序内执行「验证 → fixer 子 Agent 修复 → 重测」，默认最多 3 轮；返回每轮摘要与未解决清单。
+- **多工作区**：项目下拉保存最近使用的多个工作区；每个线程绑定创建时的项目，切换线程自动切换工作区（同一时刻仍只操作一个项目）。
+- **Tracing**：设置页「可观测性」可开启 OpenTelemetry OTLP/HTTP 导出，LLM 调用与工具执行自动生成 span（默认关闭，重启生效）。
 - **Markdown**：助手回复支持 GFM 表格、代码块、列表（remark-gfm）。
 
 ## 开发
@@ -64,14 +68,14 @@ DuckDB 使用**动态库模式**（`-tags=duckdb_use_lib`），以便加载 vss 
 运行可执行文件时共享库必须在同目录（或启动前已在 PATH / `LD_LIBRARY_PATH` /
 `DYLD_LIBRARY_PATH` 中）。
 
-DuckDB 使用动态库模式（`-tags=duckdb_use_lib`）。已配置 `GOFLAGS` 时可直接运行 Go 命令；
+运行 Go 命令同样要带 `duckdb_use_lib` 标签（已配置 `GOFLAGS` 时可直接运行）；
 否则显式加标签，并设置与构建相同的 CGO 环境：
 
 ```bash
 go test -tags duckdb_use_lib ./internal/...
 ```
 
-新增依赖后可直接运行 `go mod tidy`。
+新增依赖后可运行 `go mod tidy`；它会按模块图保留 `go.duckdb.org/libduckdb/*`（正常现象，`-tags=duckdb_use_lib` 下不参与编译），但不要运行 `go mod vendor`。
 
 ## 里程碑
 

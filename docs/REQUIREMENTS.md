@@ -182,8 +182,8 @@ ai-dog-agent/
 |---|---|---|
 | FR-3.1 | 测试执行 | 通过 `run_shell` 执行 `go test ./...`（默认白名单内免审批），截断超长输出 |
 | FR-3.2 | 静态检查 | `dev_validate_go_code` 执行 go vet / go build -n / gofmt -l / go mod tidy -diff 并汇总结果 |
-| FR-3.3 | 编译错误分析 | fixer 子 Agent 解析错误（文件/行号/信息），调用 read/edit 修复 |
-| FR-3.4 | 自动修复循环 | 「测试失败 → 分析 → 修复 → 重测」循环；`max_fix_rounds` 默认 3，超限终止并输出未解决清单 |
+| FR-3.3 | 编译错误分析 | ✅ `run_fix_loop` 从验证输出解析「文件:行[:列]: 信息」，交给 fixer 子 Agent（只读 + 写操作审批）定位并修复 |
+| FR-3.4 | 自动修复循环 | ✅ 程序化循环：验证 → fixer 修复 → 重测；`max_rounds` 默认 3（工具参数可调，上限 10），超限返回未解决清单 |
 | FR-3.5 | 输出保护 | 命令超时（默认 120s）、输出截断（默认 64KB）、并发限制（同时 1 个 Shell 任务） |
 
 ### 阶段四：安全与审批（FR-4）
@@ -193,7 +193,7 @@ ai-dog-agent/
 | FR-4.1 | workspace 隔离 | 文件/Shell 工具强制 cwd=workspace；路径越界返回安全错误（不泄露绝对路径外信息） |
 | FR-4.2 | Shell 白名单 | 默认白名单见 3.3；设置页可增删；白名单校验在执行前完成 |
 | FR-4.3 | 高风险人工审批 | ✅ `approval.Manager`：工具调用阻塞等待决策；事件 `approval_request`（含工具/路径/行级 diff 预览）→ 前端对话流内审批卡片（批准 / 批准并记住 / 拒绝）；「记住」按会话+工具+路径生效（白名单外 Shell 将不适用，M4）；支持 `ListPending` 对账恢复（页面重载后卡片不丢） |
-| FR-4.4 | Git Diff 记录 | 任务完成时自动生成并展示本次任务累计 diff；可复制/导出 |
+| FR-4.4 | Git Diff 记录 | ✅ 任务开始时记录 git 基线（`git stash create` / HEAD + 未跟踪文件清单），结束时生成任务累计 diff；ReviewPanel 可在「工作区 diff / 任务 diff」间切换，支持复制/导出 |
 | FR-4.5 | 失败回滚 | 优先 `git`（restore/checkout）；workspace 非 git 仓库时用写前备份逐文件恢复；回滚本身需审批 |
 
 ### 阶段五：生产化（FR-5）
@@ -204,7 +204,7 @@ ai-dog-agent/
 | FR-5.2 | 任务持久化 | ✅ 先行落地轻量版：会话元数据 + 消息历史（含工具步骤）按会话落盘为 `%AppData%/ai-dog-agent/sessions/*.json`，重启后线程列表与对话历史完整恢复；SQLite `tasks/task_events/token_usage` 表仍属 M5 |
 | FR-5.3 | 中断与恢复 | ✅ 部分：用户可中断运行中任务（取消 context）；消息历史持久化并在后续轮次回放给模型（无状态客户端管理历史）；断点级 checkpoint 恢复仍属 M5 |
 | FR-5.4 | Token/成本统计 | Eino Callback 采集每次调用 input/output tokens，按模型单价配置折算成本；设置页可编辑单价；任务/日维度报表 |
-| FR-5.5 | 日志与 Tracing | slog 结构化日志（文件 + 控制台）；OTel OTLP 导出可开关；Eino Callback 织入 LLM Span / Tool Span |
+| FR-5.5 | 日志与 Tracing | ✅ slog 结构化日志（文件 + 控制台）；设置页「可观测性」可开关 OTLP/HTTP 导出；Eino Callback 织入 LLM Span / Tool Span（含 usage 与 tool 参数/结果） |
 | FR-5.6 | 模型故障切换 | 按模型列表顺序重试（网络错误/429/5xx 可切换），切换事件上报事件流 |
 
 ---
@@ -227,9 +227,9 @@ ai-dog-agent/
 | **M1 对话内核** | llm 工厂 + Eino ADK Runner + 事件流推前端 | 能与模型对话，事件流渲染 |
 | **M2 只读工具 + 项目理解** | read/list/search/git_diff + 索引器 + explorer Agent + 理解项目工作流 | FR-1 全部 |
 | **M3 写操作 + 审批** | write/edit + ApprovalManager + 前端审批弹层 + diff 预览 | ✅ 完成（FR-2.2/2.3、FR-4.1、FR-4.3） |
-| **M4 执行与修复** | shell/go_test/go_vet + 白名单 + fixer 循环 + 回滚 | ✅ 完成（FR-3.1/3.2/3.5、FR-4.2、FR-4.5 回滚 UI；FR-3.3/3.4 以提示词驱动修复循环实现，程序化 fixer 子 Agent 延后；FR-4.4 复用 ReviewPanel 实时 diff） |
-| **M5 生产化** | DuckDB 持久化、任务管理、完整断点恢复、Token 统计、故障切换 | ✅ 完成（FR-5.1~5.4/5.6；存储引擎按用户要求改用 DuckDB；OTel OTLP 以 DuckDB 统计替代延后，FR-5.5 结构化日志已有） |
-| **M6 增强（后置）** | tree-sitter 向量检索、MCP Client 接入外部工具、多 workspace 并行 | — |
+| **M4 执行与修复** | shell/go_test/go_vet + 白名单 + fixer 循环 + 回滚 | ✅ 完成（FR-3.1~3.5、FR-4.2、FR-4.4 任务级累计 diff、FR-4.5 回滚 UI） |
+| **M5 生产化** | DuckDB 持久化、任务管理、完整断点恢复、Token 统计、故障切换 | ✅ 完成（FR-5.1~5.6；存储引擎按用户要求改用 DuckDB；OTel OTLP tracing 已接入设置页开关） |
+| **M6 增强（后置）** | tree-sitter 向量检索、多 workspace 并行 | ✅ 多工作区列表 + 线程绑定已落地（切换线程自动切项目，单会话仍操作一个项目）；向量检索与真正并行待后续 |
 
 ---
 
