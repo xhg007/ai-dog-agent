@@ -4,5 +4,6 @@
 export type {
     DailyUsageRow,
     Task,
+    TaskDiff,
     TaskEvent
 } from "./models.js";

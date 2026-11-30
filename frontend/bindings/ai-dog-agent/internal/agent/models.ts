@@ -34,6 +34,11 @@ export interface SessionInfo {
      */
     "lastActive": number;
     "running": boolean;
+
+    /**
+     * WorkspacePath 会话绑定的工作区（旧会话为空，前端回退到当前工作区）。
+     */
+    "workspacePath"?: string;
 }
 
 /**

@@ -16,5 +16,7 @@ export type {
     ProjectMain,
     ProjectStatus,
     ProviderConfig,
-    SkillConfig
+    SkillConfig,
+    TelemetryConfig,
+    ToolOption
 } from "./models.js";

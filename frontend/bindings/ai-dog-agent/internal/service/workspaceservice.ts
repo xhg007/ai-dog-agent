@@ -39,6 +39,20 @@ export function GitStatus(): $CancellablePromise<string> {
 }
 
 /**
+ * ListWorkspaces 返回已知工作区列表（当前工作区排最前，去重）。
+ */
+export function ListWorkspaces(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3598352902);
+}
+
+/**
+ * RemoveWorkspace 从已知工作区列表移除（不改变当前激活的工作区）。
+ */
+export function RemoveWorkspace(path: string): $CancellablePromise<void> {
+    return $Call.ByID(1782658569, path);
+}
+
+/**
  * SetWorkspace 设置工作区（校验并持久化到配置）；切换时释放旧项目的符号索引。
  */
 export function SetWorkspace(path: string): $CancellablePromise<void> {

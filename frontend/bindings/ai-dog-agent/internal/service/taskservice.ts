@@ -30,6 +30,14 @@ export function GetTaskEvents(taskID: string, limit: number): $CancellablePromis
 }
 
 /**
+ * LatestTaskDiff 返回会话最近一次已结束任务的累计 diff（FR-4.4）。
+ * 无记录时返回零值（TaskID 为空），前端据此显示空状态。
+ */
+export function LatestTaskDiff(sessionID: string): $CancellablePromise<store$0.TaskDiff> {
+    return $Call.ByID(2926149217, sessionID);
+}
+
+/**
  * ListTasks 最近任务列表（created_at 降序）。
  */
 export function ListTasks(limit: number): $CancellablePromise<store$0.Task[] | null> {

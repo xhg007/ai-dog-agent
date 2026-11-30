@@ -44,6 +44,36 @@ export interface Task {
 }
 
 /**
+ * TaskDiff 任务级累计 diff（FR-4.4）：任务开始时记录 git 基线，
+ * 任务结束时写入从基线到当前工作区的累计 diff。
+ */
+export interface TaskDiff {
+    "taskId": string;
+    "sessionId": string;
+
+    /**
+     * 基线 commit（git stash create 或 HEAD）；空=非 git/unborn HEAD
+     */
+    "baseRef": string;
+
+    /**
+     * 基线时未跟踪文件（换行分隔的相对路径）
+     */
+    "baseUntracked": string;
+
+    /**
+     * 任务累计 diff；Finalized=false 时为空
+     */
+    "diff": string;
+
+    /**
+     * 任务是否已结束并写入 diff
+     */
+    "finalized": boolean;
+    "createdAt": string;
+}
+
+/**
  * TaskEvent 任务事件流记录（task_events 表，FR-5.1 事件落库）。
  */
 export interface TaskEvent {

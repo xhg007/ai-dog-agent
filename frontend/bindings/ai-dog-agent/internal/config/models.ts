@@ -42,6 +42,11 @@ export interface Config {
      * 上次使用的工作区
      */
     "workspacePath"?: string;
+
+    /**
+     * 已知工作区列表（最近使用在前）
+     */
+    "workspacePaths"?: string[] | null;
     "skills": SkillConfig[] | null;
     "mcpServers": MCPServerConfig[] | null;
 
@@ -51,9 +56,19 @@ export interface Config {
     "shellWhitelist"?: string[] | null;
 
     /**
+     * ToolCatalog 工具目录（运行时填充，供设置页多选；不落盘）。
+     */
+    "toolCatalog"?: ToolOption[] | null;
+
+    /**
      * AgentSmithAuto 任务失败/取消后自动运行 agent-smith（默认关闭）。
      */
     "agentSmithAuto"?: boolean;
+
+    /**
+     * Telemetry OpenTelemetry tracing 配置（FR-5.5，默认关闭）。
+     */
+    "telemetry"?: TelemetryConfig;
 
     /**
      * TrustedProjects 已确认信任的项目根（绝对路径，已规范化）。
@@ -265,4 +280,30 @@ export interface SkillConfig {
      * Source 运行时来源标记，不落盘：空=YAML 配置，user-dir/project-dir=目录扫描（只读）。
      */
     "source"?: string;
+}
+
+/**
+ * TelemetryConfig OpenTelemetry tracing 配置（FR-5.5）。
+ */
+export interface TelemetryConfig {
+    "enabled": boolean;
+
+    /**
+     * OTLP/HTTP，默认 localhost:4318
+     */
+    "endpoint"?: string;
+
+    /**
+     * 明文 HTTP（本地 collector）
+     */
+    "insecure"?: boolean;
+}
+
+/**
+ * ToolOption 工具目录项（运行时由 service 填充供设置页展示，不落盘）。
+ */
+export interface ToolOption {
+    "name": string;
+    "description": string;
+    "group"?: string;
 }
