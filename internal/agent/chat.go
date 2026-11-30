@@ -26,6 +26,7 @@ import (
 	"ai-dog-agent/internal/mcp"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
+	"ai-dog-agent/internal/tools"
 	"ai-dog-agent/internal/workspace"
 )
 
@@ -319,6 +320,7 @@ func (s *ChatService) SendMessage(sessionID string, content string) error {
 			s.mu.Lock()
 			sess.currentTaskID = taskID
 			s.mu.Unlock()
+			s.beginTaskBaseline(sessionID, taskID)
 		}
 	}
 
@@ -349,6 +351,47 @@ func (s *ChatService) SendMessage(sessionID string, content string) error {
 		s.runTurn(ctx, sess)
 	}()
 	return nil
+}
+
+// beginTaskBaseline 记录任务开始时的 git 基线（FR-4.4）。
+func (s *ChatService) beginTaskBaseline(sessionID, taskID string) {
+	if s.tasks == nil || taskID == "" {
+		return
+	}
+	base := tools.CaptureGitBaseline(s.ws)
+	if err := s.tasks.SaveTaskBaseline(store.TaskDiff{
+		TaskID:        taskID,
+		SessionID:     sessionID,
+		BaseRef:       base.Ref,
+		BaseUntracked: base.Untracked,
+		CreatedAt:     time.Now(),
+	}); err != nil {
+		slog.Warn("记录任务 git 基线失败", "task", taskID, "err", err)
+	}
+}
+
+// finalizeTaskDiff 生成并写入任务累计 diff（FR-4.4）。
+// 基线以任务开始时的工作区为准；任务期间切换工作区会让 diff 针对新目录，属已知限制。
+func (s *ChatService) finalizeTaskDiff(taskID string) {
+	if s.tasks == nil || taskID == "" {
+		return
+	}
+	base, err := s.tasks.GetTaskDiff(taskID)
+	if err != nil {
+		slog.Warn("读取任务 git 基线失败", "task", taskID, "err", err)
+		return
+	}
+	if base.TaskID == "" {
+		return
+	}
+	diff, derr := tools.TaskDiff(s.ws, tools.GitBaseline{Ref: base.BaseRef, Untracked: base.BaseUntracked})
+	if derr != nil {
+		slog.Warn("生成任务累计 diff 失败", "task", taskID, "err", derr)
+		return
+	}
+	if err := s.tasks.SetTaskDiff(taskID, diff); err != nil {
+		slog.Warn("写入任务累计 diff 失败", "task", taskID, "err", err)
+	}
 }
 
 // Cancel 中断会话当前执行。
@@ -672,6 +715,7 @@ func (s *ChatService) runTurn(ctx context.Context, sess *chatSession) {
 
 	finishTask := func(status, errMsg string) {
 		if s.tasks != nil && taskID != "" {
+			s.finalizeTaskDiff(taskID)
 			if err := s.tasks.Finish(sessionID, taskID, status, errMsg); err != nil {
 				slog.Warn("任务状态落库失败", "task", taskID, "err", err)
 			}

@@ -104,6 +104,7 @@ func (s *ChatService) RecoverTask(taskID string) error {
 		s.mu.Lock()
 		sess.currentTaskID = newTaskID
 		s.mu.Unlock()
+		s.beginTaskBaseline(sessionID, newTaskID)
 	}
 
 	s.bus.Emit(eventbus.Event{Type: eventbus.EvChatStarted, SessionID: sessionID,

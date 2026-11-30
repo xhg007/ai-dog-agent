@@ -37,3 +37,12 @@ func (t *TaskService) GetDailyUsage(days int) ([]store.DailyUsageRow, error) {
 	}
 	return t.tasks.DailyUsage(days)
 }
+
+// LatestTaskDiff 返回会话最近一次已结束任务的累计 diff（FR-4.4）。
+// 无记录时返回零值（TaskID 为空），前端据此显示空状态。
+func (t *TaskService) LatestTaskDiff(sessionID string) (store.TaskDiff, error) {
+	if sessionID == "" {
+		return store.TaskDiff{}, nil
+	}
+	return t.tasks.LatestTaskDiff(sessionID)
+}

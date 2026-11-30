@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Events } from '@wailsio/runtime'
-import { RefreshCw, Undo2 } from 'lucide-react'
+import { Check, Copy, Download, RefreshCw, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import ConfirmDialog from './ConfirmDialog'
-import { ApprovalService, WorkspaceService } from '../../bindings/ai-dog-agent/internal/service/index.js'
+import { copyText } from '../lib/clipboard'
+import { ApprovalService, TaskService, WorkspaceService } from '../../bindings/ai-dog-agent/internal/service/index.js'
+import type { TaskDiff } from '../../bindings/ai-dog-agent/internal/store/models.js'
 
-type Tab = 'diff' | 'files'
+type Tab = 'diff' | 'task' | 'files'
 
 interface FileChange {
   status: string
@@ -32,13 +34,16 @@ const statusVariant: Record<string, { label: string; cls: string }> = {
   U: { label: 'U', cls: 'untracked' },
 }
 
-export default function ReviewPanel({ wsPath, refreshTick }: { wsPath: string; refreshTick: number }) {
+export default function ReviewPanel({ wsPath, sessionId, refreshTick }: { wsPath: string; sessionId: string; refreshTick: number }) {
   const [tab, setTab] = useState<Tab>('diff')
   const [diff, setDiff] = useState('')
   const [status, setStatus] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [pendingRollback, setPendingRollback] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [taskInfo, setTaskInfo] = useState<TaskDiff | null>(null)
+  const [taskDiff, setTaskDiff] = useState('')
 
   const refresh = useCallback(async () => {
     if (!wsPath) { setDiff(''); setStatus(''); setError('未设置工作区'); return }
@@ -53,10 +58,23 @@ export default function ReviewPanel({ wsPath, refreshTick }: { wsPath: string; r
       setStatus(s ?? '')
     } catch (err: any) {
       setError(typeof err === 'string' ? err : err?.message ?? String(err))
-    } finally {
-      setLoading(false)
     }
-  }, [wsPath])
+    // 任务级 diff（FR-4.4）独立拉取：失败不影响工作区 diff 展示
+    try {
+      if (sessionId) {
+        const t = await TaskService.LatestTaskDiff(sessionId)
+        setTaskInfo(t && t.taskId ? t : null)
+        setTaskDiff(t?.diff ?? '')
+      } else {
+        setTaskInfo(null)
+        setTaskDiff('')
+      }
+    } catch {
+      setTaskInfo(null)
+      setTaskDiff('')
+    }
+    setLoading(false)
+  }, [wsPath, sessionId])
 
   // 工作区切换、对话结束、Agent 写操作后刷新（只读工具调用不触发 git 子进程）
   useEffect(() => { refresh() }, [refresh, refreshTick])
@@ -89,17 +107,47 @@ export default function ReviewPanel({ wsPath, refreshTick }: { wsPath: string; r
     }
   }
 
+  // 复制/导出的是当前 Tab 展示的 diff（工作区或最近任务）。
+  const activeDiff = tab === 'task' ? taskDiff : diff
+  const onCopy = async () => {
+    if (!(await copyText(activeDiff))) return
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1400)
+  }
+
+  const onExport = () => {
+    if (!activeDiff) return
+    const blob = new Blob([activeDiff], { type: 'text/x-diff;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `ai-dog-agent-${tab === 'task' ? 'task' : 'workspace'}-${new Date().toISOString().replace(/[:.]/g, '-')}.diff`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+
   const changes = parseStatus(status)
 
   return (
     <aside className="review">
       <div className="review-header">
         <span className="review-title">审查</span>
-        <Button variant="ghost" size="icon-sm" onClick={refresh} title="刷新" aria-label="刷新审查面板"><RefreshCw /></Button>
+        <div className="review-actions">
+          <Button variant="ghost" size="icon-sm" onClick={onCopy} disabled={!activeDiff || loading}
+            title={copied ? '已复制' : '复制 diff'} aria-label={copied ? '已复制' : '复制 diff'}>
+            {copied ? <Check /> : <Copy />}
+          </Button>
+          <Button variant="ghost" size="icon-sm" onClick={onExport} disabled={!activeDiff || loading}
+            title="导出 diff 文件" aria-label="导出 diff 文件"><Download /></Button>
+          <Button variant="ghost" size="icon-sm" onClick={refresh} title="刷新" aria-label="刷新审查面板"><RefreshCw /></Button>
+        </div>
       </div>
       <Tabs value={tab} onValueChange={v => setTab(v as Tab)}>
         <TabsList variant="line" className="w-full justify-start px-2">
           <TabsTrigger value="diff" className="text-xs">Diff</TabsTrigger>
+          <TabsTrigger value="task" className="text-xs">任务</TabsTrigger>
           <TabsTrigger value="files" className="text-xs">
             文件{changes.length > 0 ? ` (${changes.length})` : ''}
           </TabsTrigger>
@@ -110,7 +158,22 @@ export default function ReviewPanel({ wsPath, refreshTick }: { wsPath: string; r
         {wsPath && loading && <div className="review-empty">加载中…</div>}
         {wsPath && !loading && error && <div className="review-empty">{error}</div>}
         {wsPath && !loading && !error && tab === 'diff' && (
-          diff ? <pre className="diff-view">{diff}</pre> : <div className="review-empty">无未提交变更</div>
+          diff
+            ? <>
+                <div className="review-scope">工作区相对 HEAD 的全部未提交变更</div>
+                <pre className="diff-view">{diff}</pre>
+              </>
+            : <div className="review-empty">无未提交变更</div>
+        )}
+        {wsPath && !loading && !error && tab === 'task' && (
+          taskInfo
+            ? (taskDiff
+                ? <>
+                    <div className="review-scope">最近一次已完成任务相对其开始基线的累计变更</div>
+                    <pre className="diff-view">{taskDiff}</pre>
+                  </>
+                : <div className="review-empty">该任务没有文件变更</div>)
+            : <div className="review-empty">{sessionId ? '当前会话还没有已完成的任务' : '未选择会话'}</div>
         )}
         {wsPath && !loading && !error && tab === 'files' && (
           changes.length === 0

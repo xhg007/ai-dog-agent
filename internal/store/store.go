@@ -86,6 +86,18 @@ type Checkpoint struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
+// TaskDiff 任务级累计 diff（FR-4.4）：任务开始时记录 git 基线，
+// 任务结束时写入从基线到当前工作区的累计 diff。
+type TaskDiff struct {
+	TaskID        string    `json:"taskId"`
+	SessionID     string    `json:"sessionId"`
+	BaseRef       string    `json:"baseRef"`       // 基线 commit（git stash create 或 HEAD）；空=非 git/unborn HEAD
+	BaseUntracked string    `json:"baseUntracked"` // 基线时未跟踪文件（换行分隔的相对路径）
+	Diff          string    `json:"diff"`          // 任务累计 diff；Finalized=false 时为空
+	Finalized     bool      `json:"finalized"`     // 任务是否已结束并写入 diff
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
 // DailyUsageRow 日维度用量汇总（DailyUsage 聚合结果）。
 type DailyUsageRow struct {
 	Date         string  `json:"date"` // YYYY-MM-DD
@@ -113,5 +125,13 @@ type Store interface {
 	TaskEvents(taskID string, limit int) ([]TaskEvent, error)
 	// DailyUsage 近 days 天按日聚合的用量报表（日期降序）。
 	DailyUsage(days int) ([]DailyUsageRow, error)
+	// SaveTaskBaseline 记录任务开始时的 git 基线（FR-4.4）；同 task_id 覆盖。
+	SaveTaskBaseline(d TaskDiff) error
+	// SetTaskDiff 写入任务结束时的累计 diff，并标记 finalized。
+	SetTaskDiff(taskID, diff string) error
+	// GetTaskDiff 返回任务的基线/累计 diff（无则零值, nil）。
+	GetTaskDiff(taskID string) (TaskDiff, error)
+	// LatestTaskDiff 返回会话最近一次已结束任务的累计 diff（无则零值, nil）。
+	LatestTaskDiff(sessionID string) (TaskDiff, error)
 	Close() error
 }

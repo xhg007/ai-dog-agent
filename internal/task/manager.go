@@ -209,6 +209,32 @@ func (m *Manager) CheckpointBySeq(taskID string, seq int64) (*store.Checkpoint, 
 	return m.store.CheckpointBySeq(taskID, seq)
 }
 
+// SaveTaskBaseline 同步记录任务 git 基线（FR-4.4；任务开始时调用，随后可立即读取）。
+func (m *Manager) SaveTaskBaseline(d store.TaskDiff) error {
+	if m.w == nil {
+		return nil
+	}
+	return m.w.Store().SaveTaskBaseline(d)
+}
+
+// SetTaskDiff 同步写入任务累计 diff（任务结束时调用）。
+func (m *Manager) SetTaskDiff(taskID, diff string) error {
+	if m.w == nil {
+		return nil
+	}
+	return m.w.Store().SetTaskDiff(taskID, diff)
+}
+
+// GetTaskDiff 任务基线/累计 diff 查询（生成任务 diff 用）。
+func (m *Manager) GetTaskDiff(taskID string) (store.TaskDiff, error) {
+	return m.store.GetTaskDiff(taskID)
+}
+
+// LatestTaskDiff 会话最近一次已结束任务的累计 diff（TaskService RPC 用）。
+func (m *Manager) LatestTaskDiff(sessionID string) (store.TaskDiff, error) {
+	return m.store.LatestTaskDiff(sessionID)
+}
+
 // ListTasks / TaskEvents / DailyUsage 读透传（TaskService RPC 用）。
 func (m *Manager) ListTasks(limit int) ([]store.Task, error) { return m.store.ListTasks(limit) }
 func (m *Manager) TaskEvents(id string, n int) ([]store.TaskEvent, error) {

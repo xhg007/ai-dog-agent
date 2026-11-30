@@ -397,7 +397,7 @@ function App() {
                     aria-label="调整审查栏宽度"
                     onPointerDown={startResize('review', reviewWidth)}
                   />
-                  <ReviewPanel wsPath={wsPath} refreshTick={reviewTick} />
+                  <ReviewPanel wsPath={wsPath} sessionId={activeId} refreshTick={reviewTick} />
                 </>
               )}
             </>

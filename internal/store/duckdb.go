@@ -148,6 +148,16 @@ func (s *DuckDBStore) migrate() error {
 			created_at TIMESTAMPTZ NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_checkpoints_task ON checkpoints(task_id, seq)`,
+		`CREATE TABLE IF NOT EXISTS task_diffs (
+			task_id VARCHAR PRIMARY KEY,
+			session_id VARCHAR NOT NULL DEFAULT '',
+			base_ref VARCHAR NOT NULL DEFAULT '',
+			base_untracked VARCHAR NOT NULL DEFAULT '',
+			diff VARCHAR NOT NULL DEFAULT '',
+			finalized BOOLEAN NOT NULL DEFAULT FALSE,
+			created_at TIMESTAMPTZ NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_diffs_session ON task_diffs(session_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
@@ -390,6 +400,91 @@ func (s *DuckDBStore) ListTasks(limit int) ([]Task, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// SaveTaskBaseline 记录任务 git 基线（FR-4.4）；同 task_id 覆盖基线。
+func (s *DuckDBStore) SaveTaskBaseline(d TaskDiff) error {
+	created := d.CreatedAt
+	if created.IsZero() {
+		created = s.now()
+	}
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	_, err = conn.ExecContext(ctx,
+		`INSERT INTO task_diffs (task_id, session_id, base_ref, base_untracked, diff, finalized, created_at)
+		 VALUES (?, ?, ?, ?, '', FALSE, ?)
+		 ON CONFLICT (task_id) DO UPDATE SET
+		   session_id = excluded.session_id,
+		   base_ref = excluded.base_ref,
+		   base_untracked = excluded.base_untracked,
+		   created_at = excluded.created_at`,
+		d.TaskID, d.SessionID, d.BaseRef, d.BaseUntracked, created)
+	return err
+}
+
+// SetTaskDiff 写入任务累计 diff 并标记 finalized；基线缺失时补建记录。
+func (s *DuckDBStore) SetTaskDiff(taskID, diff string) error {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	_, err = conn.ExecContext(ctx,
+		`INSERT INTO task_diffs (task_id, session_id, base_ref, base_untracked, diff, finalized, created_at)
+		 VALUES (?, '', '', '', ?, TRUE, ?)
+		 ON CONFLICT (task_id) DO UPDATE SET diff = excluded.diff, finalized = TRUE`,
+		taskID, diff, s.now())
+	return err
+}
+
+// GetTaskDiff 返回任务的基线与累计 diff（无则零值, nil）。
+func (s *DuckDBStore) GetTaskDiff(taskID string) (TaskDiff, error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	defer conn.Close()
+
+	row := conn.QueryRowContext(ctx,
+		`SELECT task_id, session_id, base_ref, base_untracked, diff, finalized, created_at
+		 FROM task_diffs WHERE task_id = ?`, taskID)
+	return scanTaskDiff(row)
+}
+
+// LatestTaskDiff 返回会话最近一次已结束任务的累计 diff（无则零值, nil）。
+func (s *DuckDBStore) LatestTaskDiff(sessionID string) (TaskDiff, error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	defer conn.Close()
+
+	row := conn.QueryRowContext(ctx,
+		`SELECT task_id, session_id, base_ref, base_untracked, diff, finalized, created_at
+		 FROM task_diffs WHERE session_id = ? AND finalized = TRUE
+		 ORDER BY created_at DESC LIMIT 1`, sessionID)
+	return scanTaskDiff(row)
+}
+
+func scanTaskDiff(row *sql.Row) (TaskDiff, error) {
+	var d TaskDiff
+	if err := row.Scan(&d.TaskID, &d.SessionID, &d.BaseRef, &d.BaseUntracked,
+		&d.Diff, &d.Finalized, &d.CreatedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return TaskDiff{}, nil
+		}
+		return TaskDiff{}, err
+	}
+	return d, nil
 }
 
 // TaskEvents 任务事件流（时间升序）。

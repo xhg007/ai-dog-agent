@@ -953,6 +953,10 @@ body.resizing {
 
 .review-title { font-weight: 600; font-size: 12px; color: var(--text-dim); }
 
+.review-actions { display: flex; align-items: center; gap: 2px; }
+
+.review-scope { font-size: 11px; color: var(--text-faint); margin-bottom: 8px; }
+
 .review-body { flex: 1; overflow-y: auto; scrollbar-gutter: stable; padding: 12px 14px; min-height: 0; }
 
 .review-empty {
