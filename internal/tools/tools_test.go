@@ -319,3 +319,19 @@ func TestGitRunNoWorkspace(t *testing.T) {
 		t.Fatalf("未设置 workspace 应返回 ErrNoWorkspace，got %v", err)
 	}
 }
+
+// TestGitNonRepoReturnsHint 非 git 仓库时 git_status/git_diff 返回可读提示而不是 error，
+// 避免只读工具失败中断整轮对话。
+func TestGitNonRepoReturnsHint(t *testing.T) {
+	ws := setupWS(t)
+	if out, err := GitStatus(ws); err != nil {
+		t.Fatalf("GitStatus 非 git 仓库不应返回 error: %v", err)
+	} else if !strings.Contains(out, "不是 git 仓库") {
+		t.Fatalf("GitStatus 提示不符: %q", out)
+	}
+	if out, err := GitDiff(ws); err != nil {
+		t.Fatalf("GitDiff 非 git 仓库不应返回 error: %v", err)
+	} else if !strings.Contains(out, "不是 git 仓库") {
+		t.Fatalf("GitDiff 提示不符: %q", out)
+	}
+}

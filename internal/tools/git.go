@@ -63,7 +63,12 @@ func GitRun(ws *workspace.Manager, args []string) (string, error) {
 	winproc.HideConsole(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return strings.TrimSpace(string(out)), fmt.Errorf("git %s 失败: %w", sub, err)
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			return "", fmt.Errorf("git %s 失败: %w", sub, err)
+		}
+		// 把 git 的 stderr（如 fatal: not a git repository）带进错误，便于定位。
+		return msg, fmt.Errorf("git %s 失败: %w：%s", sub, err, msg)
 	}
 	// 只去掉末尾换行，保留 porcelain 首行的前导空格（否则第一行状态位/路径会被吃掉）
 	return strings.TrimRight(string(out), "\r\n"), nil
@@ -77,6 +82,10 @@ func GitDiff(ws *workspace.Manager) (string, error) {
 	out, err := GitRun(ws, []string{"diff", "--no-ext-diff", "HEAD"})
 	if err == nil {
 		return out, nil
+	}
+	// 非 git 仓库：降级为可读提示，避免工具失败导致整轮对话中断。
+	if isNotGitRepo(out) {
+		return "当前工作区不是 git 仓库：无 diff 可报告。", nil
 	}
 	// unborn HEAD：git diff HEAD 返回 128（ambiguous argument 'HEAD'）
 	if strings.Contains(out, "unknown revision") || strings.Contains(out, "ambiguous argument") || strings.Contains(out, "bad revision") {
@@ -104,6 +113,21 @@ func GitDiff(ws *workspace.Manager) (string, error) {
 }
 
 // GitStatus 返回工作区状态（porcelain 格式）。
+// 非 git 仓库返回可读提示而不是 error：只读工具失败不应中断整轮对话。
 func GitStatus(ws *workspace.Manager) (string, error) {
-	return GitRun(ws, []string{"status", "--porcelain"})
+	out, err := GitRun(ws, []string{"status", "--porcelain"})
+	if err != nil {
+		if isNotGitRepo(out) {
+			return "当前工作区不是 git 仓库：无 git 状态可报告。", nil
+		}
+		return out, err
+	}
+	return out, nil
+}
+
+// isNotGitRepo 判断 git 输出是否表示当前目录不是 git 仓库。
+// git status 返回 128（fatal: not a git repository），git diff 返回 129
+// （warning: Not a git repository），大小写不统一。
+func isNotGitRepo(out string) bool {
+	return strings.Contains(strings.ToLower(out), "not a git repository")
 }
