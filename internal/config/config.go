@@ -163,9 +163,11 @@ type Config struct {
 	Project *ProjectConfig `json:"-" yaml:"-"`
 }
 
-// TelemetryConfig OpenTelemetry tracing 配置（FR-5.5）。
+// TelemetryConfig 可观测性输出配置（FR-5.5）。
+// mode: off（关闭）| duckdb（写入本地 spans 表）| otlp（导出 OTLP/HTTP）。
 type TelemetryConfig struct {
-	Enabled  bool   `json:"enabled" yaml:"enabled"`
+	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`       // off | duckdb | otlp
+	Enabled  bool   `json:"enabled,omitempty" yaml:"enabled,omitempty"` // 旧字段：mode 为空时 true 视为 otlp
 	Endpoint string `json:"endpoint,omitempty" yaml:"endpoint,omitempty"` // OTLP/HTTP，默认 localhost:4318
 	Insecure bool   `json:"insecure,omitempty" yaml:"insecure,omitempty"` // 明文 HTTP（本地 collector）
 }

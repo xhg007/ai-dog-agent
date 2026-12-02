@@ -158,6 +158,24 @@ func (s *DuckDBStore) migrate() error {
 			created_at TIMESTAMPTZ NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_task_diffs_session ON task_diffs(session_id)`,
+		`CREATE SEQUENCE IF NOT EXISTS seq_spans`,
+		`CREATE TABLE IF NOT EXISTS spans (
+			id BIGINT PRIMARY KEY DEFAULT nextval('seq_spans'),
+			trace_id VARCHAR NOT NULL,
+			span_id VARCHAR NOT NULL,
+			parent_span_id VARCHAR NOT NULL DEFAULT '',
+			name VARCHAR NOT NULL,
+			kind VARCHAR NOT NULL DEFAULT '',
+			status VARCHAR NOT NULL DEFAULT '',
+			attributes VARCHAR NOT NULL DEFAULT '',
+			events VARCHAR NOT NULL DEFAULT '',
+			start_time TIMESTAMPTZ NOT NULL,
+			end_time TIMESTAMPTZ,
+			duration_ms DOUBLE NOT NULL DEFAULT 0,
+			created_at TIMESTAMPTZ NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_spans_start ON spans(start_time)`,
 	}
 	for _, q := range stmts {
 		if _, err := conn.ExecContext(ctx, q); err != nil {

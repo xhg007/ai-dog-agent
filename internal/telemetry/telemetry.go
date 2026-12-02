@@ -1,11 +1,13 @@
 // Package telemetry 应用级 OpenTelemetry tracing（FR-5.5）：
-// 按配置启用 OTLP/HTTP 导出；未启用时保持全局 noop provider（零开销）。
+// 支持三种输出方式——关闭 / 写入 DuckDB（本地留存）/ 导出 OTLP/HTTP。
 package telemetry
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -14,29 +16,70 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
-// Config tracing 配置（由 config.TelemetryConfig 映射，避免包间依赖）。
+// Mode tracing 输出方式。
+type Mode string
+
+const (
+	ModeOff    Mode = "off"    // 关闭（noop，零开销）
+	ModeDuckDB Mode = "duckdb" // 写入本地 DuckDB spans 表
+	ModeOTLP   Mode = "otlp"   // 导出到 OTLP/HTTP collector
+)
+
+// SpanData 交给本地 sink 的 span 数据（避免 telemetry 依赖具体存储实现）。
+type SpanData struct {
+	TraceID      string
+	SpanID       string
+	ParentSpanID string
+	Name         string
+	Kind         string
+	Status       string
+	Attributes   map[string]string
+	Events       []string
+	StartTime    time.Time
+	EndTime      time.Time
+}
+
+// Sink 本地 span 写入目标（DuckDB 实现）。
+type Sink interface {
+	AppendSpans(ctx context.Context, spans []SpanData) error
+}
+
+// Config tracing 配置（由 config.TelemetryConfig 映射）。
 type Config struct {
-	Enabled  bool
+	Mode     string // off | duckdb | otlp
+	Enabled  bool   // 兼容旧配置：mode 为空时 true 视为 otlp
 	Endpoint string // OTLP/HTTP 端点；默认 localhost:4318
 	Insecure bool   // 明文 HTTP（本地 collector）
 	Service  string // service.name；默认 ai-dog-agent
 }
 
+// NormalizeMode 归一化输出方式（未知值回退 off）。
+func NormalizeMode(cfg Config) Mode {
+	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
+	case "duckdb":
+		return ModeDuckDB
+	case "otlp":
+		return ModeOTLP
+	case "off":
+		return ModeOff
+	case "":
+		if cfg.Enabled {
+			return ModeOTLP
+		}
+		return ModeOff
+	default:
+		return ModeOff
+	}
+}
+
 // Setup 初始化全局 TracerProvider。未启用时返回 noop shutdown。
-func Setup(ctx context.Context, cfg Config) (func(context.Context) error, error) {
+func Setup(ctx context.Context, cfg Config, sink Sink) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
-	if !cfg.Enabled {
+	mode := NormalizeMode(cfg)
+	if mode == ModeOff {
 		return noop, nil
 	}
-	endpoint, insecure := normalizeEndpoint(cfg.Endpoint, cfg.Insecure)
-	opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(endpoint)}
-	if insecure {
-		opts = append(opts, otlptracehttp.WithInsecure())
-	}
-	exp, err := otlptracehttp.New(ctx, opts...)
-	if err != nil {
-		return noop, err
-	}
+
 	service := strings.TrimSpace(cfg.Service)
 	if service == "" {
 		service = "ai-dog-agent"
@@ -46,14 +89,81 @@ func Setup(ctx context.Context, cfg Config) (func(context.Context) error, error)
 	if err != nil {
 		return noop, err
 	}
-	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exp),
-		sdktrace.WithResource(res),
-	)
-	otel.SetTracerProvider(tp)
-	slog.Info("已启用 OpenTelemetry tracing", "endpoint", endpoint, "insecure", insecure)
-	return tp.Shutdown, nil
+
+	switch mode {
+	case ModeDuckDB:
+		if sink == nil {
+			return noop, fmt.Errorf("telemetry duckdb 模式缺少 SpanSink")
+		}
+		tp := sdktrace.NewTracerProvider(
+			sdktrace.WithBatcher(&duckdbExporter{sink: sink}),
+			sdktrace.WithResource(res),
+		)
+		otel.SetTracerProvider(tp)
+		slog.Info("已启用 tracing（写入 DuckDB）")
+		return tp.Shutdown, nil
+
+	case ModeOTLP:
+		endpoint, insecure := normalizeEndpoint(cfg.Endpoint, cfg.Insecure)
+		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(endpoint)}
+		if insecure {
+			opts = append(opts, otlptracehttp.WithInsecure())
+		}
+		exp, err := otlptracehttp.New(ctx, opts...)
+		if err != nil {
+			return noop, err
+		}
+		tp := sdktrace.NewTracerProvider(
+			sdktrace.WithBatcher(exp),
+			sdktrace.WithResource(res),
+		)
+		otel.SetTracerProvider(tp)
+		slog.Info("已启用 tracing（OTLP/HTTP）", "endpoint", endpoint, "insecure", insecure)
+		return tp.Shutdown, nil
+	}
+	return noop, nil
 }
+
+// duckdbExporter 把 OTel span 转成 SpanData 写入本地 sink。
+type duckdbExporter struct {
+	sink Sink
+}
+
+func (e *duckdbExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	if len(spans) == 0 {
+		return nil
+	}
+	data := make([]SpanData, 0, len(spans))
+	for _, s := range spans {
+		attrs := make(map[string]string, len(s.Attributes()))
+		for _, kv := range s.Attributes() {
+			attrs[string(kv.Key)] = kv.Value.Emit()
+		}
+		events := make([]string, 0, len(s.Events()))
+		for _, ev := range s.Events() {
+			events = append(events, ev.Name)
+		}
+		parent := ""
+		if p := s.Parent(); p.IsValid() {
+			parent = p.SpanID().String()
+		}
+		data = append(data, SpanData{
+			TraceID:      s.SpanContext().TraceID().String(),
+			SpanID:       s.SpanContext().SpanID().String(),
+			ParentSpanID: parent,
+			Name:         s.Name(),
+			Kind:         s.SpanKind().String(),
+			Status:       s.Status().Code.String(),
+			Attributes:   attrs,
+			Events:       events,
+			StartTime:    s.StartTime(),
+			EndTime:      s.EndTime(),
+		})
+	}
+	return e.sink.AppendSpans(ctx, data)
+}
+
+func (e *duckdbExporter) Shutdown(context.Context) error { return nil }
 
 // normalizeEndpoint 兼容 host:port 与 http(s):// URL；http:// 自动视为 insecure。
 func normalizeEndpoint(endpoint string, insecure bool) (string, bool) {

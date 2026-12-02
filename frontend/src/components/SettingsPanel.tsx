@@ -97,7 +97,7 @@ interface AppConfig {
   shellWhitelist: string[]
   agentSmithAuto?: boolean
   // Telemetry OpenTelemetry tracing 配置（FR-5.5）。
-  telemetry?: { enabled?: boolean; endpoint?: string; insecure?: boolean }
+  telemetry?: { mode?: 'off' | 'duckdb' | 'otlp'; enabled?: boolean; endpoint?: string; insecure?: boolean }
   // 工具目录：由后端 GetConfig 填充，供 Agent 配置页多选（不落盘）。
   toolCatalog?: ToolOption[]
 }
@@ -646,6 +646,8 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
       setError(typeof e === 'string' ? e : e?.message ?? String(e))
     }
   }
+
+  const telemetryMode = cfg.telemetry?.mode ?? (cfg.telemetry?.enabled ? 'otlp' : 'off')
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'models', label: '模型' },
@@ -1294,28 +1296,43 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
 
         {tab === 'telemetry' && (
           <>
-            <h3>OpenTelemetry Tracing</h3>
+            <h3>可观测性</h3>
             <p className="hint" style={{ maxWidth: 760 }}>
-              启用后，LLM 调用与工具执行会生成 span，并通过 OTLP/HTTP 导出到 collector（FR-5.5）。
-              未启用时使用 noop provider，不产生额外开销。修改后需重启应用生效。
+              LLM 调用与工具执行会生成 span。可写入本地 DuckDB（spans 表）留存，
+              或通过 OTLP/HTTP 导出到 collector；也可以关闭。修改后需重启应用生效。
             </p>
             <div className="form-grid" style={{ marginTop: 14 }}>
-              <Label>启用 tracing</Label>
-              <Switch
-                checked={!!cfg.telemetry?.enabled}
-                onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), enabled: v } })}
-              />
-              <Label>OTLP Endpoint</Label>
-              <Input
-                placeholder="localhost:4318"
-                value={cfg.telemetry?.endpoint ?? ''}
-                onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
-              />
-              <Label title="本地 collector 通常使用明文 HTTP">明文 HTTP</Label>
-              <Switch
-                checked={cfg.telemetry?.insecure ?? true}
-                onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), insecure: v } })}
-              />
+              <Label>输出方式</Label>
+              <Select
+                value={telemetryMode}
+                onValueChange={v => patch({
+                  telemetry: { ...(cfg.telemetry ?? {}), mode: v as 'off' | 'duckdb' | 'otlp', enabled: v !== 'off' },
+                })}
+              >
+                <SelectTrigger size="sm" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="off">关闭</SelectItem>
+                  <SelectItem value="duckdb">写入 DuckDB（本地）</SelectItem>
+                  <SelectItem value="otlp">导出到 OTLP/HTTP</SelectItem>
+                </SelectContent>
+              </Select>
+              {telemetryMode === 'otlp' && (
+                <>
+                  <Label>OTLP Endpoint</Label>
+                  <Input
+                    placeholder="localhost:4318"
+                    value={cfg.telemetry?.endpoint ?? ''}
+                    onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
+                  />
+                  <Label title="本地 collector 通常使用明文 HTTP">明文 HTTP</Label>
+                  <Switch
+                    checked={cfg.telemetry?.insecure ?? true}
+                    onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), insecure: v } })}
+                  />
+                </>
+              )}
             </div>
           </>
         )}

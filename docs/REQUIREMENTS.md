@@ -204,7 +204,7 @@ ai-dog-agent/
 | FR-5.2 | 任务持久化 | ✅ 先行落地轻量版：会话元数据 + 消息历史（含工具步骤）按会话落盘为 `%AppData%/ai-dog-agent/sessions/*.json`，重启后线程列表与对话历史完整恢复；SQLite `tasks/task_events/token_usage` 表仍属 M5 |
 | FR-5.3 | 中断与恢复 | ✅ 部分：用户可中断运行中任务（取消 context）；消息历史持久化并在后续轮次回放给模型（无状态客户端管理历史）；断点级 checkpoint 恢复仍属 M5 |
 | FR-5.4 | Token/成本统计 | Eino Callback 采集每次调用 input/output tokens，按模型单价配置折算成本；设置页可编辑单价；任务/日维度报表 |
-| FR-5.5 | 日志与 Tracing | ✅ slog 结构化日志（文件 + 控制台）；设置页「可观测性」可开关 OTLP/HTTP 导出；Eino Callback 织入 LLM Span / Tool Span（含 usage 与 tool 参数/结果） |
+| FR-5.5 | 日志与 Tracing | ✅ slog 结构化日志（文件 + 控制台）；span 支持写入 DuckDB / 导出 OTLP/HTTP / 关闭三种模式；Eino Callback 织入 LLM Span / Tool Span（含 usage 与 tool 参数/结果） |
 | FR-5.6 | 模型故障切换 | 按模型列表顺序重试（网络错误/429/5xx 可切换），切换事件上报事件流 |
 
 ---

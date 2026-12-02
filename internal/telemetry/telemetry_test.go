@@ -6,7 +6,7 @@ import (
 )
 
 func TestSetupDisabledNoop(t *testing.T) {
-	shutdown, err := Setup(context.Background(), Config{})
+	shutdown, err := Setup(context.Background(), Config{}, nil)
 	if err != nil {
 		t.Fatalf("禁用时不应报错: %v", err)
 	}
@@ -15,6 +15,31 @@ func TestSetupDisabledNoop(t *testing.T) {
 	}
 	if err := shutdown(context.Background()); err != nil {
 		t.Fatalf("noop shutdown 失败: %v", err)
+	}
+}
+
+func TestNormalizeMode(t *testing.T) {
+	cases := []struct {
+		cfg  Config
+		want Mode
+	}{
+		{Config{}, ModeOff},
+		{Config{Enabled: true}, ModeOTLP},          // 旧配置兼容
+		{Config{Mode: "duckdb"}, ModeDuckDB},
+		{Config{Mode: "otlp"}, ModeOTLP},
+		{Config{Mode: "off", Enabled: true}, ModeOff},
+		{Config{Mode: "bogus"}, ModeOff},
+	}
+	for _, c := range cases {
+		if got := NormalizeMode(c.cfg); got != c.want {
+			t.Fatalf("NormalizeMode(%+v) = %q, want %q", c.cfg, got, c.want)
+		}
+	}
+}
+
+func TestSetupDuckDBRequiresSink(t *testing.T) {
+	if _, err := Setup(context.Background(), Config{Mode: "duckdb"}, nil); err == nil {
+		t.Fatal("duckdb 模式缺少 sink 应报错")
 	}
 }
 

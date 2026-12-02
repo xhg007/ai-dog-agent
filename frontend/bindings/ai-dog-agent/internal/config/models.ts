@@ -283,10 +283,19 @@ export interface SkillConfig {
 }
 
 /**
- * TelemetryConfig OpenTelemetry tracing 配置（FR-5.5）。
+ * TelemetryConfig 可观测性输出配置（FR-5.5）。
+ * mode: off（关闭）| duckdb（写入本地 spans 表）| otlp（导出 OTLP/HTTP）。
  */
 export interface TelemetryConfig {
-    "enabled": boolean;
+    /**
+     * off | duckdb | otlp
+     */
+    "mode"?: string;
+
+    /**
+     * 旧字段：mode 为空时 true 视为 otlp
+     */
+    "enabled"?: boolean;
 
     /**
      * OTLP/HTTP，默认 localhost:4318

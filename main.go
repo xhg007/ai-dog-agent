@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
@@ -48,16 +49,6 @@ func run() error {
 		return fmt.Errorf("初始化日志失败: %w", err)
 	}
 
-	// OpenTelemetry tracing（FR-5.5）：默认关闭；启用后 LLM/Tool 节点自动产生 span。
-	tcfg := cfgMgr.Get().Telemetry
-	shutdownTracing, terr := telemetry.Setup(context.Background(), telemetry.Config{
-		Enabled: tcfg.Enabled, Endpoint: tcfg.Endpoint, Insecure: tcfg.Insecure, Service: "ai-dog-agent",
-	})
-	if terr != nil {
-		slog.Warn("初始化 OpenTelemetry tracing 失败（继续运行）", "err", terr)
-	}
-	defer shutdownTracing(context.Background())
-
 	// 工作区（从配置恢复上次使用）
 	wsMgr := workspace.New()
 	if cfgMgr.Get().WorkspacePath != "" {
@@ -85,6 +76,17 @@ func run() error {
 	defer statDB.Close()
 	writer := store.NewAsyncWriter(statDB, 512)
 	defer writer.Close()
+
+	// 可观测性（FR-5.5）：关闭 / 写入 DuckDB / 导出 OTLP/HTTP。
+	tcfg := cfgMgr.Get().Telemetry
+	shutdownTracing, terr := telemetry.Setup(context.Background(), telemetry.Config{
+		Mode: tcfg.Mode, Enabled: tcfg.Enabled,
+		Endpoint: tcfg.Endpoint, Insecure: tcfg.Insecure, Service: "ai-dog-agent",
+	}, duckSpanSink{db: statDB})
+	if terr != nil {
+		slog.Warn("初始化 tracing 失败（继续运行）", "err", terr)
+	}
+	defer shutdownTracing(context.Background())
 
 	apprMgr := approval.New(bus)
 	taskMgr := task.New(statDB, writer, bus)
@@ -146,4 +148,29 @@ func run() error {
 
 	slog.Info("ai-dog-agent 启动")
 	return app.Run()
+}
+
+// duckSpanSink 把 telemetry.SpanData 写入 DuckDB spans 表。
+type duckSpanSink struct{ db *store.DuckDBStore }
+
+func (s duckSpanSink) AppendSpans(_ context.Context, spans []telemetry.SpanData) error {
+	recs := make([]store.SpanRecord, 0, len(spans))
+	for _, sp := range spans {
+		attrs, _ := json.Marshal(sp.Attributes)
+		events, _ := json.Marshal(sp.Events)
+		recs = append(recs, store.SpanRecord{
+			TraceID:      sp.TraceID,
+			SpanID:       sp.SpanID,
+			ParentSpanID: sp.ParentSpanID,
+			Name:         sp.Name,
+			Kind:         sp.Kind,
+			Status:       sp.Status,
+			Attributes:   string(attrs),
+			Events:       string(events),
+			StartTime:    sp.StartTime,
+			EndTime:      sp.EndTime,
+			DurationMS:   float64(sp.EndTime.Sub(sp.StartTime).Milliseconds()),
+		})
+	}
+	return s.db.AppendSpans(context.Background(), recs)
 }
