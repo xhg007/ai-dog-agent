@@ -34,7 +34,7 @@ interface SlashCommand {
   name: string
   desc: string
   kind: 'action' | 'insert'
-  action?: 'new' | 'settings' | 'stop' | 'help'
+  action?: 'new' | 'settings' | 'stop' | 'help' | 'agents'
   text?: string
 }
 
@@ -47,6 +47,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'explore', desc: '分析当前项目结构', kind: 'insert', text: '请分析一下当前项目的结构、依赖、入口与关键模块。' },
   { name: 'fix', desc: '运行验证并自动修复', kind: 'insert', text: '请运行项目验证；如果失败，用 run_fix_loop 自动修复并重测。' },
   { name: 'review', desc: '审查工作区未提交变更', kind: 'insert', text: '请审查当前工作区的未提交变更，指出风险和需要修改的地方。' },
+  { name: 'agents', desc: '自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）', kind: 'action', action: 'agents' },
 ]
 
 const HELP_TEXT = [
@@ -59,6 +60,7 @@ const HELP_TEXT = [
   '  /explore   分析当前项目结构',
   '  /fix       运行验证并自动修复',
   '  /review    审查工作区未提交变更',
+  '  /agents    自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）',
   '',
   '输入 @ 可引用工作区文件或目录；输入 / 可执行命令。',
 ].join('\n')
@@ -261,6 +263,20 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
         break
       case 'stop':
         if (running) cancel()
+        break
+      case 'agents':
+        if (!activeId) {
+          setMessages(m => [...m, { role: 'error', content: '自动配置失败：未选择会话' }])
+          break
+        }
+        setMessages(m => [...m, {
+          role: 'system',
+          content: '正在分析当前会话与项目配置，生成/更新项目子 Agent…完成后会提示结果。',
+        }])
+        ChatService.OptimizeAgents(activeId).catch(err => {
+          const msg = typeof err === 'string' ? err : err?.message ?? String(err)
+          setMessages(m => [...m, { role: 'error', content: `自动配置失败：${msg}` }])
+        })
         break
     }
   }
