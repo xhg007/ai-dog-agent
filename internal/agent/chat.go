@@ -427,6 +427,7 @@ func (s *ChatService) initAgentLocked(sess *chatSession) error {
 	}
 	// 模型流实时旁路：token 生成过程中即推送到前端（ADK 的聚合交付不具实时性）
 	cm := llm.WithTapModel(chain)
+	cm = withStepBudgetHint(cm)
 
 	prompt := s.buildPromptData()
 	// 项目 Agent 动态分派工具（每个 Spec 一个 dispatch_<name>）

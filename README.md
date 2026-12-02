@@ -13,7 +13,7 @@
 
 - **主 Agent（Orchestrator）**：常驻编排，制定计划、分派子 Agent；按项目 Agent 列表动态生成 `dispatch_<name>` 工具。
 - **子 Agent**：配置随项目走（workspace 内 `.aidog/agents/*.yml`），独立上下文 / skill / MCP / function call / 模型；空工具默认只读。
-- **执行上限**：步骤、Token、时间、工具次数、预算、重试六项上限，由 Agent Runtime 统一计数并以结构化原因终止。
+- **执行上限**：步骤、Token、时间、工具次数、预算、重试六项上限，由 Agent Runtime 统一计数。步骤达到软上限（`max_steps`）时向 Agent 注入收敛提示，超过 2× 硬上限才终止；其余上限超限即终止。
 - **项目级配置**：`.aidog/main.yml`（主 Agent 覆盖与项目 `agent_id`）、`mcp_servers.yml`、`skills.yml` 与全局配置在运行时合并，不写回全局。
 - **Skill 目录**：自动发现 `~/.agents/skills/<name>/SKILL.md` 与 `<项目>/.aidog/skills/<name>/SKILL.md`（项目目录需信任）；frontmatter 支持 `name` / `description` / `enabled`，正文作为指令；目录来源在设置页只读展示，不写回 YAML。
 - **后台 Meta Agent（agent-smith）**：根据失败/中断的任务事件与现有配置，优化或新增项目级 work agent（`.aidog/agents/*.yml`），写操作走审批。

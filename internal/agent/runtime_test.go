@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 
 	"ai-dog-agent/internal/agentspec"
 )
@@ -44,23 +46,43 @@ func TestHardIterationLimit(t *testing.T) {
 	}
 }
 
-func TestExecutionLimitSteps(t *testing.T) {
+func TestExecutionStepSoftAndHardLimit(t *testing.T) {
 	e, _, cancel := StartExecution(context.Background(), Limits{
-		MaxSteps: 2, MaxTokens: 1000, MaxToolCalls: 10, MaxCost: 10, MaxDuration: time.Second,
+		MaxSteps: 2, MaxTokens: 1_000_000, MaxToolCalls: 10, MaxCost: 0, MaxDuration: time.Minute,
 	})
 	defer cancel()
-	e.AddLLM(&model.TokenUsage{PromptTokens: 1}, 0, 0)
-	e.AddLLM(&model.TokenUsage{PromptTokens: 1}, 0, 0)
-	if err := e.StopError(); err != nil {
-		t.Fatalf("未超限不应终止: %v", err)
+
+	e.AddLLM(nil, 0, 0) // 1 步
+	if hint := e.StepHint(); hint != "" {
+		t.Fatalf("未到软上限不应提示: %q", hint)
 	}
-	e.AddLLM(&model.TokenUsage{PromptTokens: 1}, 0, 0)
+
+	e.AddLLM(nil, 0, 0) // 2 步，达到软上限
+	if err := e.StopError(); err != nil {
+		t.Fatalf("达到软上限不应终止: %v", err)
+	}
+	if hint := e.StepHint(); hint == "" {
+		t.Fatal("达到软上限应给出提示")
+	}
+
+	e.AddLLM(nil, 0, 0) // 3 步，仍在提示间隔内
+	if err := e.StopError(); err != nil {
+		t.Fatalf("超过软上限不应终止: %v", err)
+	}
+	if hint := e.StepHint(); hint != "" {
+		t.Fatalf("相邻步不应重复提示: %q", hint)
+	}
+
+	// 硬上限 = max(2*2, 2+10) = 12
+	for e.Snapshot().Steps <= 12 {
+		e.AddLLM(nil, 0, 0)
+	}
 	if !errors.Is(e.StopError(), ErrMaxSteps) {
-		t.Fatalf("应触发 ErrMaxSteps: %v", e.StopError())
+		t.Fatalf("超过硬上限应终止: %v", e.StopError())
 	}
 	var le *LimitError
-	if !errors.As(e.StopError(), &le) || le.Limit != 2 || le.Used != 3 {
-		t.Fatalf("LimitError 取值不符: %+v", le)
+	if !errors.As(e.StopError(), &le) || le.Limit != 12 {
+		t.Fatalf("硬上限 LimitError 不符: %+v", le)
 	}
 }
 
@@ -143,10 +165,34 @@ func TestSubAgentLLMDoesNotCountMainSteps(t *testing.T) {
 	exec.AddLLM(nil, 0, 0)
 	exec.AddLLM(nil, 0, 0)
 	if err := exec.StopError(); err != nil {
-		t.Fatalf("两次主调用应仍在 2 步内: %v", err)
+		t.Fatalf("两次主调用应仍在软上限内: %v", err)
 	}
 	exec.AddLLM(nil, 0, 0)
-	if !errors.Is(exec.StopError(), ErrMaxSteps) {
-		t.Fatalf("第 3 次主调用应触发步骤上限: %v", exec.StopError())
+	if err := exec.StopError(); err != nil {
+		t.Fatalf("超过软上限不应终止: %v", err)
+	}
+	if exec.StepHint() == "" {
+		t.Fatal("超过软上限应给出提示")
+	}
+}
+
+func TestAppendStepHint(t *testing.T) {
+	exec, _, cancel := StartExecution(context.Background(), Limits{MaxSteps: 1})
+	defer cancel()
+	ctx := withObsInfo(context.Background(), &obsInfo{Exec: exec})
+	in := []*schema.Message{schema.UserMessage("hi")}
+
+	if got := appendStepHint(ctx, in); len(got) != 1 {
+		t.Fatalf("未到软上限不应追加: %d", len(got))
+	}
+	exec.AddLLM(nil, 0, 0) // 1 步，达到软上限
+	got := appendStepHint(ctx, in)
+	if len(got) != 2 || !strings.Contains(got[1].Content, "软上限") {
+		t.Fatalf("应追加软上限提示: %+v", got)
+	}
+
+	subCtx := withObsInfo(context.Background(), &obsInfo{Exec: exec, SubAgent: true})
+	if got := appendStepHint(subCtx, in); len(got) != 1 {
+		t.Fatalf("子 Agent 不应追加提示: %d", len(got))
 	}
 }

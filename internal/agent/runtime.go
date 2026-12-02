@@ -38,6 +38,9 @@ const (
 	DefaultMaxRetries  = 3
 )
 
+// stepHintInterval 超过软上限后，每隔多少步再次提示（避免每轮重复膨胀上下文）。
+const stepHintInterval = 4
+
 // Limits 单次执行的资源上限。
 type Limits struct {
 	MaxSteps     int
@@ -185,12 +188,15 @@ type Usage struct {
 type Execution struct {
 	limits  Limits
 	started time.Time
+	// hardSteps 步骤硬上限（2× 软上限，至少 +10）：软上限只提示，硬上限才终止执行。
+	hardSteps int
 
 	mu        sync.Mutex
 	steps     int
 	toolCalls int
 	tokens    int64
 	cost      float64
+	hintedAt  int
 	stopErr   error
 	cancel    context.CancelFunc
 }
@@ -200,7 +206,14 @@ func StartExecution(parent context.Context, limits Limits) (*Execution, context.
 	if limits.MaxDuration <= 0 {
 		limits.MaxDuration = DefaultMaxDuration
 	}
-	e := &Execution{limits: limits, started: time.Now()}
+	hard := 0
+	if limits.MaxSteps > 0 {
+		hard = limits.MaxSteps * 2
+		if hard < limits.MaxSteps+10 {
+			hard = limits.MaxSteps + 10
+		}
+	}
+	e := &Execution{limits: limits, started: time.Now(), hardSteps: hard}
 	ctx, cancel := context.WithTimeout(parent, limits.MaxDuration)
 	e.mu.Lock()
 	e.cancel = cancel
@@ -245,8 +258,8 @@ func (e *Execution) addLLM(usage *model.TokenUsage, priceIn, priceOut float64, c
 
 	var trip *LimitError
 	switch {
-	case countStep && e.limits.MaxSteps > 0 && e.steps > e.limits.MaxSteps:
-		trip = &LimitError{Kind: LimitSteps, Limit: float64(e.limits.MaxSteps), Used: float64(e.steps), Sentinel: ErrMaxSteps}
+	case countStep && e.hardSteps > 0 && e.steps > e.hardSteps:
+		trip = &LimitError{Kind: LimitSteps, Limit: float64(e.hardSteps), Used: float64(e.steps), Sentinel: ErrMaxSteps}
 	case e.limits.MaxTokens > 0 && e.tokens > e.limits.MaxTokens:
 		trip = &LimitError{Kind: LimitTokens, Limit: float64(e.limits.MaxTokens), Used: float64(e.tokens), Sentinel: ErrMaxTokens}
 	case e.limits.MaxCost > 0 && e.cost > e.limits.MaxCost:
@@ -292,6 +305,23 @@ func (e *Execution) StopError() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.stopErr
+}
+
+// StepHint 返回步骤软上限提示文本（未到软上限或未到提示间隔时为空）。
+// 主 Agent 的模型包装器会把提示追加到本次模型输入，引导其收敛步骤；
+// 不会终止执行（硬上限见 hardSteps）。
+func (e *Execution) StepHint() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	soft := e.limits.MaxSteps
+	if soft <= 0 || e.steps < soft {
+		return ""
+	}
+	if e.hintedAt != 0 && e.steps-e.hintedAt < stepHintInterval {
+		return ""
+	}
+	e.hintedAt = e.steps
+	return fmt.Sprintf("[系统提示] 本轮已使用 %d 步（软上限 %d）。请立即收敛：停止探索性操作，优先完成用户请求的核心部分；避免重复读取/搜索；若无法完成，简要说明剩余工作。", e.steps, soft)
 }
 
 // Snapshot 返回当前用量快照。
