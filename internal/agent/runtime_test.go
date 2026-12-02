@@ -124,3 +124,29 @@ func TestExecutionTerminationNilOnCancel(t *testing.T) {
 		t.Fatalf("用户取消不应视为超限: %v", err)
 	}
 }
+
+func TestSubAgentLLMDoesNotCountMainSteps(t *testing.T) {
+	exec, _, cancel := StartExecution(context.Background(), Limits{MaxSteps: 2})
+	defer cancel()
+
+	// 子 Agent 的模型调用只累计用量，不应触发主 Agent 的步骤上限。
+	for i := 0; i < 5; i++ {
+		exec.AddSubAgentLLM(nil, 0, 0)
+	}
+	if err := exec.StopError(); err != nil {
+		t.Fatalf("子 Agent 调用不应触发主步骤上限: %v", err)
+	}
+	if got := exec.Snapshot().Steps; got != 0 {
+		t.Fatalf("子 Agent 调用不应增加主步骤计数: %d", got)
+	}
+
+	exec.AddLLM(nil, 0, 0)
+	exec.AddLLM(nil, 0, 0)
+	if err := exec.StopError(); err != nil {
+		t.Fatalf("两次主调用应仍在 2 步内: %v", err)
+	}
+	exec.AddLLM(nil, 0, 0)
+	if !errors.Is(exec.StopError(), ErrMaxSteps) {
+		t.Fatalf("第 3 次主调用应触发步骤上限: %v", exec.StopError())
+	}
+}

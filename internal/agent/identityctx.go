@@ -24,6 +24,7 @@ func withAgentIdentity(ctx context.Context, agentID string, mc config.ModelConfi
 	if oi := obsFromCtx(ctx); oi != nil {
 		cp := *oi
 		cp.AgentID = agentID
+		cp.SubAgent = true
 		if mc.ID != "" {
 			cp.ModelID = mc.ID
 			cp.ModelName = mc.Name

@@ -216,23 +216,36 @@ func (e *Execution) Run(ctx context.Context, runner *adk.Runner, input []*schema
 	return runner.Run(ctx, input)
 }
 
-// AddLLM 记录一次模型调用：步骤 +1、累计 token 与成本，并检查上限。
+// AddLLM 记录一次主 Agent 的模型调用：步骤 +1、累计 token 与成本，并检查上限。
 // usage 缺失时只计步骤（成本未知，不按 0 静默通过预算——缺失时无法判定，
 // 仅在日志层提示；预算判定依赖 API usage）。
 func (e *Execution) AddLLM(usage *model.TokenUsage, priceIn, priceOut float64) {
+	e.addLLM(usage, priceIn, priceOut, true)
+}
+
+// AddSubAgentLLM 记录子 Agent（explorer / work agent）的模型调用：
+// 只累计 token 与成本，不计入主 Agent 的 max_steps。
+// 子 Agent 的迭代次数由各自的 ADK MaxIterations 限制，不能占用主 Agent 的步骤预算。
+func (e *Execution) AddSubAgentLLM(usage *model.TokenUsage, priceIn, priceOut float64) {
+	e.addLLM(usage, priceIn, priceOut, false)
+}
+
+func (e *Execution) addLLM(usage *model.TokenUsage, priceIn, priceOut float64, countStep bool) {
 	in, out := int64(0), int64(0)
 	if usage != nil {
 		in, out = int64(usage.PromptTokens), int64(usage.CompletionTokens)
 	}
 
 	e.mu.Lock()
-	e.steps++
+	if countStep {
+		e.steps++
+	}
 	e.tokens += in + out
 	e.cost += float64(in)/1e6*priceIn + float64(out)/1e6*priceOut
 
 	var trip *LimitError
 	switch {
-	case e.limits.MaxSteps > 0 && e.steps > e.limits.MaxSteps:
+	case countStep && e.limits.MaxSteps > 0 && e.steps > e.limits.MaxSteps:
 		trip = &LimitError{Kind: LimitSteps, Limit: float64(e.limits.MaxSteps), Used: float64(e.steps), Sentinel: ErrMaxSteps}
 	case e.limits.MaxTokens > 0 && e.tokens > e.limits.MaxTokens:
 		trip = &LimitError{Kind: LimitTokens, Limit: float64(e.limits.MaxTokens), Used: float64(e.tokens), Sentinel: ErrMaxTokens}

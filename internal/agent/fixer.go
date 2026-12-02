@@ -172,6 +172,12 @@ func runFixer(ctx context.Context, d fixLoopDeps, in fixerInput) (string, error)
 	prompt := buildFixerUserPrompt(in)
 	// WithoutTap：fixer 的流式增量不能混入主对话；审批事件仍带 fixer 身份
 	runCtx := llm.WithoutTap(approval.WithAgentID(ctx, "fixer"))
+	// fixer 是子 Agent：只累计 token/成本，不占用主 Agent 的 max_steps。
+	if oi := obsFromCtx(runCtx); oi != nil {
+		cp := *oi
+		cp.SubAgent = true
+		runCtx = withObsInfo(runCtx, &cp)
+	}
 	runner := adk.NewRunner(runCtx, adk.RunnerConfig{Agent: d.fixer})
 	iter := runner.Run(runCtx, []*schema.Message{schema.UserMessage(prompt)})
 

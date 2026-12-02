@@ -43,6 +43,10 @@ type obsInfo struct {
 	// Exec 本次执行的资源计数器（步骤/工具/Token/成本上限）；nil 时不限流。
 	Exec *Execution
 
+	// SubAgent 当前回调来自子 Agent（explorer/work agent）：只累计 token/成本，
+	// 不计入主 Agent 的步骤上限（子 Agent 的迭代由各自 ADK MaxIterations 限制）。
+	SubAgent bool
+
 	// Usage 等待流式 usage 采集完成：runTurn 在终止判定前等待，
 	// 保证最后一次模型调用的 token 能触发当轮预算超限。
 	Usage *asyncWaiter
@@ -91,7 +95,11 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 			if mo := model.ConvCallbackOutput(output); mo != nil {
 				oi := obsFromCtx(ctx)
 				if oi != nil && oi.Exec != nil {
-					oi.Exec.AddLLM(mo.TokenUsage, oi.PriceIn, oi.PriceOut)
+					if oi.SubAgent {
+						oi.Exec.AddSubAgentLLM(mo.TokenUsage, oi.PriceIn, oi.PriceOut)
+					} else {
+						oi.Exec.AddLLM(mo.TokenUsage, oi.PriceIn, oi.PriceOut)
+					}
 				}
 				if span != nil && mo.TokenUsage != nil {
 					span.SetAttributes(
@@ -160,7 +168,11 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 				}
 			}
 			if oi != nil && oi.Exec != nil {
-				oi.Exec.AddLLM(usage, oi.PriceIn, oi.PriceOut)
+				if oi.SubAgent {
+					oi.Exec.AddSubAgentLLM(usage, oi.PriceIn, oi.PriceOut)
+				} else {
+					oi.Exec.AddLLM(usage, oi.PriceIn, oi.PriceOut)
+				}
 			}
 			if span != nil {
 				if usage != nil {
