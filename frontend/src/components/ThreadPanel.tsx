@@ -25,6 +25,12 @@ interface Msg {
   agentMsg?: AgentMessageData // role='agent' 时的私聊消息
 }
 
+interface AgentActivity {
+  name: string
+  state: string
+  since: number
+}
+
 interface AgentEvent {
   type: string
   sessionId: string
@@ -118,6 +124,9 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
   const [cost, setCost] = useState(0)
   const [threadTitle, setThreadTitle] = useState('新线程')
   const [openSteps, setOpenSteps] = useState<Record<number, boolean>>({})
+  // 子 Agent 活动（dispatch_* / send_message 期间）：聊天区顶部实时提示
+  const [activeAgents, setActiveAgents] = useState<Record<string, AgentActivity>>({})
+  const [, setAgentTick] = useState(0)
   // 仅当用户停在底部时自动跟随流式输出；向上翻阅时不抢滚动位置
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
@@ -143,6 +152,7 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
     setAwaiting(false)
     setStreaming(false)
     setOpenSteps({})
+    setActiveAgents({})
     atBottomRef.current = true
     setAtBottom(true)
     if (activeId) {
@@ -182,6 +192,7 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
           setStreaming(true)
           setAwaiting(true)
           setCost(0)
+          setActiveAgents({})
           if (e.data?.agentId) setAgentId(e.data.agentId)
           if (e.data?.model) setModelName(e.data.model)
           break
@@ -200,12 +211,34 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
           // 工具调用开始：先落一张「执行中」卡片，tool_result 到达时就地替换
           const tool = e.data?.tool ?? ''
           const args = e.data?.args ?? ''
+          // 子 Agent 分派 / 私聊：聊天区顶部显示「还有 Agent 在干活」
+          if (tool.startsWith('dispatch_') || tool === 'send_message') {
+            let name = tool.startsWith('dispatch_') ? tool.slice('dispatch_'.length) : ''
+            let state = '执行中'
+            if (tool === 'send_message') {
+              state = '私聊中'
+              try {
+                const parsed = JSON.parse(args || '{}')
+                name = parsed.to || 'agent'
+              } catch { name = 'agent' }
+            }
+            setActiveAgents(prev => ({ ...prev, [tool]: { name: name || 'agent', state, since: Date.now() } }))
+          }
           setMessages(m => [...m, { role: 'tool', tool, content: args, running: true }])
           break
         }
         case 'tool_result': {
+          const tool = e.data?.tool ?? ''
+          if (tool.startsWith('dispatch_') || tool === 'send_message') {
+            setActiveAgents(prev => {
+              if (!(tool in prev)) return prev
+              const next = { ...prev }
+              delete next[tool]
+              return next
+            })
+          }
           setStreaming(false)
-          setMessages(m => mergeToolResult(m, e.data?.tool ?? '', e.data?.content ?? ''))
+          setMessages(m => mergeToolResult(m, tool, e.data?.content ?? ''))
           break
         }
         case 'llm_usage':
@@ -216,6 +249,7 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
           setStreaming(false)
           setAwaiting(false)
           setRunning(false)
+          setActiveAgents({})
           setMessages(m => {
             const settled = settleRunningCards(m)
             if (e.data?.content == null) return settled
@@ -268,6 +302,7 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
           setStreaming(false)
           setAwaiting(false)
           setRunning(false)
+          setActiveAgents({})
           setMessages(m => [...settleRunningCards(m), { role: 'error', content: e.data?.message ?? '未知错误' }])
           break
         case 'model_fallback':
@@ -282,6 +317,13 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
     })
     return () => { off() }
   }, [activeId])
+
+  // 有子 Agent 活动时每秒刷新耗时显示。
+  useEffect(() => {
+    if (Object.keys(activeAgents).length === 0) return
+    const t = window.setInterval(() => setAgentTick(n => n + 1), 1000)
+    return () => window.clearInterval(t)
+  }, [activeAgents])
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
@@ -355,6 +397,20 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
           {cost > 0 ? `${usage ? ' · ' : ''}成本 ¥${cost.toFixed(4)}` : ''}
         </span>
       </div>
+
+      {Object.keys(activeAgents).length > 0 && (
+        <div className="agent-activity" aria-live="polite" aria-label="子 Agent 活动">
+          {Object.entries(activeAgents).map(([key, a]) => (
+            <span className="agent-chip" key={key}>
+              <span className="agent-chip-dot" />
+              <span className="agent-chip-name">{a.name}</span>
+              <span className="agent-chip-state">
+                {a.state} {Math.max(1, Math.round((Date.now() - a.since) / 1000))}s
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="chat-scroll">
         <div className="chat-messages" ref={scrollRef} onScroll={onMessagesScroll}>

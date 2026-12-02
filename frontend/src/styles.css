@@ -375,6 +375,33 @@ body {
 .usage-inline { font-size: 11px; color: var(--text-faint); font-family: var(--font-mono); }
 
 /* 会话头部：当前主模型名（chat_started 事件上报） */
+/* 子 Agent 活动条：多 Agent 协作时显示还有谁在干活 */
+.agent-activity {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--panel-line);
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.015);
+}
+.agent-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px;
+  border: 1px solid var(--panel-line); border-radius: 999px;
+  font-size: 11px; color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+}
+.agent-chip-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--green);
+  animation: pulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+.agent-chip-name {
+  color: var(--text); font-weight: 500;
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agent-chip-state { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+
 .thread-header-model {
   font-size: 11px;
   color: var(--text-faint);
