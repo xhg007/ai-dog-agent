@@ -102,7 +102,7 @@ func run() error {
 	// 观测台：独立窗口 + 初始快照；实时事件由 agent:event 广播到所有窗口。
 	// app 在 application.New 之后才存在，用闭包延迟取。
 	var app *application.App
-	obsSvc := service.NewObservabilityService(chatSvc, taskMgr, func() *application.App { return app })
+	obsSvc := service.NewObservabilityService(chatSvc, taskMgr, statDB, func() *application.App { return app })
 
 	app = application.New(application.Options{
 		Name:        "ai-dog-agent",

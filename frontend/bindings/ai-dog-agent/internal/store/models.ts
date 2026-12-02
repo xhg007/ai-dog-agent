@@ -16,6 +16,22 @@ export interface DailyUsageRow {
 }
 
 /**
+ * SpanRow 追踪视图中的一条 span。
+ */
+export interface SpanRow {
+    "spanId": string;
+    "parentSpanId": string;
+    "name": string;
+    "kind": string;
+    "status": string;
+    "startTime": string;
+    "endTime": string;
+    "durationMs": number;
+    "attributes": string;
+    "events": string;
+}
+
+/**
  * Task 一次用户消息触发的执行轮次。
  */
 export interface Task {
@@ -90,4 +106,17 @@ export interface TaskEvent {
      */
     "payload": string;
     "createdAt": string;
+}
+
+/**
+ * TraceSummary 一次请求的 trace 汇总（追踪视图列表）。
+ */
+export interface TraceSummary {
+    "traceId": string;
+    "startedAt": string;
+    "endedAt": string;
+    "durationMs": number;
+    "spanCount": number;
+    "rootName": string;
+    "status": string;
 }

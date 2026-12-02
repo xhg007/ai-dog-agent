@@ -3,7 +3,9 @@
 
 export type {
     DailyUsageRow,
+    SpanRow,
     Task,
     TaskDiff,
-    TaskEvent
+    TaskEvent,
+    TraceSummary
 } from "./models.js";

@@ -12,7 +12,18 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as store$0 from "../store/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * ListTraces 返回最近 limit 个 trace 汇总（DuckDB 追踪视图）。
+ */
+export function ListTraces(limit: number): $CancellablePromise<store$0.TraceSummary[] | null> {
+    return $Call.ByID(177861058, limit);
+}
 
 /**
  * OpenWindow 打开 Agent 协作观测窗口；已存在则显示并聚焦。
@@ -26,4 +37,11 @@ export function OpenWindow(): $CancellablePromise<void> {
  */
 export function Snapshot(): $CancellablePromise<$models.ObservationSnapshot> {
     return $Call.ByID(1857632360);
+}
+
+/**
+ * TraceSpans 返回指定 trace 的全部 span（按开始时间升序）。
+ */
+export function TraceSpans(traceID: string): $CancellablePromise<store$0.SpanRow[] | null> {
+    return $Call.ByID(4005867294, traceID);
 }

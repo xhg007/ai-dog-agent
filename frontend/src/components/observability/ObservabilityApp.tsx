@@ -24,6 +24,7 @@ import {
   type TaskNode,
 } from '@/lib/observability'
 import { ObservabilityService } from '../../../bindings/ai-dog-agent/internal/service/index.js'
+import type { SpanRow, TraceSummary } from '../../../bindings/ai-dog-agent/internal/store/models.js'
 
 // 观测窗口：同一 bundle 由 main.tsx 按 ?view=observability 分流渲染。
 // 实时数据订阅 Wails 全局事件 agent:event；打开时先拉一次 Snapshot 建立起点。
@@ -32,15 +33,38 @@ const FLUSH_MS = 100
 
 export default function ObservabilityApp() {
   const { state, sync, lastSynced, syncError } = useObservability()
+  const [view, setView] = useState<'live' | 'traces'>('live')
   return (
     <div className="obs-app">
       <ObsTitleBar />
       <ObsSummary state={state} sync={sync} lastSynced={lastSynced} syncError={syncError} />
-      <div className="obs-main">
-        <ObsTopology state={state} />
-        <ObsStream events={state.events} />
+      <div className="obs-view-tabs" role="tablist" aria-label="观测视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'live'}
+          className={`obs-view-tab${view === 'live' ? ' is-active' : ''}`}
+          onClick={() => setView('live')}
+        >实时协作</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'traces'}
+          className={`obs-view-tab${view === 'traces' ? ' is-active' : ''}`}
+          onClick={() => setView('traces')}
+        >追踪</button>
       </div>
-      <ObsTasks tasks={state.tasks} />
+      {view === 'live' ? (
+        <>
+          <div className="obs-main">
+            <ObsTopology state={state} />
+            <ObsStream events={state.events} />
+          </div>
+          <ObsTasks tasks={state.tasks} />
+        </>
+      ) : (
+        <ObsTraces />
+      )}
     </div>
   )
 }
@@ -322,6 +346,122 @@ function taskClass(status: string): string {
   if (status === 'blocked') return 'is-blocked'
   if (status === 'failed' || status === 'rejected') return 'is-failed'
   return ''
+}
+
+// ObsTraces DuckDB 追踪视图：左列 trace 汇总，右列选中 trace 的 span 层级。
+function ObsTraces() {
+  const [traces, setTraces] = useState<TraceSummary[]>([])
+  const [selected, setSelected] = useState('')
+  const [spans, setSpans] = useState<SpanRow[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const list = await ObservabilityService.ListTraces(50)
+      setTraces((list as TraceSummary[] | null) ?? [])
+      setError('')
+    } catch (e: any) {
+      setError(typeof e === 'string' ? e : e?.message ?? String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    if (!selected) {
+      setSpans([])
+      return
+    }
+    let cancelled = false
+    ObservabilityService.TraceSpans(selected)
+      .then(list => { if (!cancelled) setSpans((list as SpanRow[] | null) ?? []) })
+      .catch(() => { if (!cancelled) setSpans([]) })
+    return () => { cancelled = true }
+  }, [selected])
+
+  const parentOf = (id: string) => spans.find(s => s.spanId === id)
+  const depthOf = (sp: SpanRow) => {
+    let depth = 0
+    let cur = sp
+    const seen = new Set<string>()
+    while (cur.parentSpanId && !seen.has(cur.parentSpanId)) {
+      seen.add(cur.parentSpanId)
+      const parent = parentOf(cur.parentSpanId)
+      if (!parent) break
+      depth++
+      cur = parent
+      if (depth > 20) break
+    }
+    return depth
+  }
+
+  return (
+    <div className="obs-traces">
+      <section className="obs-trace-list" aria-label="追踪列表">
+        <div className="obs-trace-head">
+          <span className="obs-stream-title">追踪</span>
+          <span className="obs-session-meta">{traces.length} 条</span>
+          <span className="obs-stream-spacer" />
+          <Button variant="ghost" size="icon-sm" title="刷新追踪" aria-label="刷新追踪" onClick={load}>
+            <RefreshCw />
+          </Button>
+        </div>
+        <div className="obs-trace-scroll">
+          {error && <div className="obs-placeholder is-error">{error}</div>}
+          {!error && traces.length === 0 && (
+            <div className="obs-placeholder">
+              {loading ? '加载中…' : '暂无追踪数据。请在设置 → 可观测性中选择「写入 DuckDB」并重启应用。'}
+            </div>
+          )}
+          {traces.map(t => (
+            <button
+              key={t.traceId}
+              type="button"
+              className={`obs-trace-row${t.traceId === selected ? ' is-active' : ''}`}
+              onClick={() => setSelected(t.traceId)}
+            >
+              <span className={`obs-status-dot is-${statusClass(t.status)}`} />
+              <span className="obs-trace-name">{t.rootName || t.traceId.slice(0, 8)}</span>
+              <span className="obs-trace-meta">
+                {t.spanCount} span · {formatDuration(t.durationMs)} · {formatClock(new Date(t.startedAt).getTime())}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="obs-trace-detail" aria-label="Span 详情">
+        <div className="obs-trace-head">
+          <span className="obs-stream-title">{selected ? `Trace ${selected.slice(0, 8)}` : '选择一条追踪'}</span>
+          <span className="obs-session-meta">{spans.length} span</span>
+        </div>
+        <div className="obs-trace-scroll">
+          {!selected && <div className="obs-placeholder">从左侧选择一条追踪查看 span 详情。</div>}
+          {selected && spans.length === 0 && <div className="obs-placeholder">加载中…</div>}
+          {spans.map(sp => (
+            <div
+              key={sp.spanId}
+              className={`obs-span is-${statusClass(sp.status)}`}
+              style={{ paddingLeft: 8 + depthOf(sp) * 16 }}
+            >
+              <span className="obs-span-name">{sp.name}</span>
+              <span className="obs-span-meta">{sp.kind} · {formatDuration(sp.durationMs)}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function statusClass(status: string): string {
+  const s = (status || '').toLowerCase()
+  if (s.includes('error')) return 'failed'
+  if (s.includes('ok')) return 'done'
+  return 'idle'
 }
 
 // ObsTitleBar 无边框窗口标题栏：整条为拖拽区，按钮区 no-drag。

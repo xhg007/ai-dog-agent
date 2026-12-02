@@ -16,7 +16,7 @@ func TestObservabilitySnapshotWithoutTasks(t *testing.T) {
 		t.Fatalf("创建配置: %v", err)
 	}
 	chats := agent.NewChatService(cfg, workspace.New(), eventbus.New(), nil, "", "", nil, nil)
-	svc := NewObservabilityService(chats, nil, nil)
+	svc := NewObservabilityService(chats, nil, nil, nil)
 
 	snap, err := svc.Snapshot()
 	if err != nil {
