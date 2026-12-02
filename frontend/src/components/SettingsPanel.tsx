@@ -1311,7 +1311,7 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                 value={cfg.telemetry?.endpoint ?? ''}
                 onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
               />
-              <Label>明文 HTTP（本地 collector）</Label>
+              <Label title="本地 collector 通常使用明文 HTTP">明文 HTTP</Label>
               <Switch
                 checked={cfg.telemetry?.insecure ?? true}
                 onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), insecure: v } })}
