@@ -33,27 +33,30 @@ const buttonVariants = cva(
   }
 )
 
-function Button({
-  className,
-  variant = "default",
-  size = "default",
-  asChild = false,
-  ...props
-}: React.ComponentProps<"button"> &
+type ButtonProps = React.ComponentPropsWithoutRef<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
-  }) {
-  const Comp = asChild ? Slot.Root : "button"
+  }
 
-  return (
-    <Comp
-      data-slot="button"
-      data-variant={variant}
-      data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
-    />
-  )
-}
+const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { className, variant = "default", size = "default", asChild = false, ...props },
+  ref,
+) {
+  const classes = cn(buttonVariants({ variant, size, className }))
+  const shared = {
+    "data-slot": "button",
+    "data-variant": variant,
+    "data-size": size,
+    className: classes,
+    ...props,
+  }
+
+  // asChild 时交给 Slot 合并 ref；普通模式直接落到原生 button。
+  // 必须转发 ref：Radix 的 Trigger asChild 会通过 Slot 注入 ref。
+  if (asChild) {
+    return <Slot.Root ref={ref} {...shared} />
+  }
+  return <button ref={ref} {...shared} />
+})
 
 export { Button, buttonVariants }
