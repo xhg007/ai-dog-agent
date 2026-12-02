@@ -817,6 +817,9 @@ body {
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
+  /* 消息容器是 flex column：overflow:hidden 会让 min-height:auto 失效，
+     卡片会被压缩到几像素高、文字被裁掉。固定不参与收缩。 */
+  flex-shrink: 0;
 }
 .step-card:hover { background: #151515; }
 
