@@ -55,9 +55,13 @@ func TestToolReadFileInvoke(t *testing.T) {
 		t.Fatal("结果为空")
 	}
 
-	// 逃逸路径应通过工具层返回错误
-	if _, err := readFileTool.InvokableRun(context.Background(), `{"path":"../x.txt"}`); err == nil {
-		t.Fatal("逃逸路径应报错")
+	// 逃逸路径：安全层仍拒绝，但只读工具返回可读提示而不是 error（避免中断整轮）
+	escapeOut, escapeErr := readFileTool.InvokableRun(context.Background(), `{"path":"../x.txt"}`)
+	if escapeErr != nil {
+		t.Fatalf("越界读取应返回提示而不是 error: %v", escapeErr)
+	}
+	if !strings.Contains(escapeOut, "拒绝读取") {
+		t.Fatalf("越界提示不符: %q", escapeOut)
 	}
 }
 

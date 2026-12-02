@@ -193,6 +193,7 @@ func subcommandReadOnly(prog string, args []string) bool {
 
 var goSafeSubcommands = map[string]bool{
 	"build": true, "test": true, "vet": true, "fmt": true, "version": true,
+	"doc": true,
 }
 
 // goUnsafeFlags 会执行外部程序或写文件的 go 选项：即使子命令在白名单内也必须审批。

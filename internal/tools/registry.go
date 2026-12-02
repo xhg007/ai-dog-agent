@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -60,7 +61,13 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 	readFileTool, err := utils.InferTool("read_file",
 		"读取 workspace 内文本文件内容（带行号）。大文件用 offset/limit 分页。",
 		func(ctx context.Context, a readArgs) (string, error) {
-			return ReadFile(ws, a.Path, a.Offset, a.Limit)
+			out, err := ReadFile(ws, a.Path, a.Offset, a.Limit)
+			if err != nil && errors.Is(err, workspace.ErrOutsideWorkspace) {
+				// 只读工具越界属于可预期的业务失败：返回提示而不是 error，
+				// 避免 Eino 把整轮工具调用判为 NodeRunError 并中断对话。
+				return fmt.Sprintf("拒绝读取 %s：路径不在当前工作区（workspace）内。工作区文件可直接读取；依赖库源码请用 run_shell 执行 `go doc <包>`，或在 workspace 内用 search_code 查找。", a.Path), nil
+			}
+			return out, err
 		})
 	if err != nil {
 		return nil, err
@@ -76,6 +83,9 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 			}
 			entries, err := ListFiles(ws, dir, a.Recursive, a.Max)
 			if err != nil {
+				if errors.Is(err, workspace.ErrOutsideWorkspace) {
+					return fmt.Sprintf("拒绝访问 %s：路径不在当前工作区（workspace）内。", dir), nil
+				}
 				return "", err
 			}
 			out := fmt.Sprintf("共 %d 项:\n", len(entries))
