@@ -41,7 +41,7 @@ function App() {
   const [wsPath, setWsPath] = useState<string>('')
   const [workspaces, setWorkspaces] = useState<string[]>([])
   const [page, setPage] = useState<'chat' | 'settings'>('chat')
-  const [sideView, setSideView] = useState<SideView>('threads')
+  const [sideView, setSideView] = useState<SideView>('projects')
   const [reviewTick, setReviewTick] = useState(0)
   const [approvalsByThread, setApprovalsByThread] = useState<Record<string, PendingApproval[]>>({})
   const [settingsDirty, setSettingsDirty] = useState(false)
@@ -128,22 +128,6 @@ function App() {
     }
     setActiveId(id)
     setPage('chat')
-  }
-
-  const selectWorkspace = async (path: string) => {
-    try {
-      await WorkspaceService.SetWorkspace(path)
-      setWsPath(path)
-      setReviewTick(v => v + 1)
-      refreshWorkspaces()
-    } catch { /* 路径不可用 */ }
-  }
-
-  const removeWorkspace = async (path: string) => {
-    try {
-      await WorkspaceService.RemoveWorkspace(path)
-      refreshWorkspaces()
-    } catch { /* 忽略 */ }
   }
 
   // 首次加载/切换项目时检查 .aidog 信任状态；trusted 不打扰
@@ -295,6 +279,11 @@ function App() {
         if (page === 'settings') requestCloseSettings()
         return
       }
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        newThread()
+        return
+      }
       if (!(e.ctrlKey || e.metaKey)) return
       if (e.key.toLowerCase() === 'n') {
         e.preventDefault()
@@ -364,8 +353,6 @@ function App() {
                     onNew={newThread}
                     onDelete={requestDeleteThread}
                     onBrowseWorkspace={browseWorkspace}
-                    onSelectWorkspace={selectWorkspace}
-                    onRemoveWorkspace={removeWorkspace}
                     workspaces={workspaces}
                     onOpenSettings={openSettings}
                   />

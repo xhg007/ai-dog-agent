@@ -269,6 +269,77 @@ body {
 
 .side-version { font-size: 11px; color: var(--text-faint); }
 
+/* ============ 分组式项目 / 会话列表 ============ */
+.side-new-btn { width: 100%; justify-content: flex-start; gap: 6px; }
+.side-new-btn kbd,
+.side-search kbd {
+  margin-left: auto;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--text-faint);
+  border: 1px solid var(--panel-line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.side-search {
+  display: flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 8px;
+  border: 1px solid #262626;
+  border-radius: 8px;
+  color: var(--text-faint);
+}
+.side-search input {
+  flex: 1; min-width: 0;
+  background: none; border: 0; outline: none;
+  font-size: 12px; color: var(--text);
+}
+.side-search input::placeholder { color: var(--text-faint); }
+
+.side-list-head { display: flex; align-items: center; gap: 4px; }
+.side-list-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+
+.thread-groups {
+  flex: 1; min-height: 0;
+  overflow-y: auto; scrollbar-gutter: stable;
+  display: flex; flex-direction: column; gap: 4px;
+}
+
+.thread-group { display: flex; flex-direction: column; gap: 1px; }
+.thread-group-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px;
+  border: 0; border-radius: 6px;
+  background: none; color: var(--text-dim);
+  font-size: 12px; text-align: left; cursor: pointer;
+}
+.thread-group-head:hover { background: #141414; }
+.thread-group-head.current { color: var(--text); }
+.thread-group-caret { flex-shrink: 0; transition: transform 0.12s ease; }
+.thread-group-caret.collapsed { transform: rotate(-90deg); }
+.thread-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-group-count { font-size: 10px; color: var(--text-faint); }
+
+.thread-group .thread-list { overflow: visible; padding-left: 16px; }
+.thread-group .thread-item { padding: 5px 8px; }
+
+/* 会话项单行布局：标题 + 时间 + 删除按钮 */
+.thread-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.thread-item .thread-title { flex: 1; min-width: 0; }
+.thread-item .thread-meta { margin-top: 0; flex-shrink: 0; gap: 4px; }
+.thread-time { font-size: 10px; color: var(--text-faint); white-space: nowrap; }
+.thread-project {
+  font-size: 10px; color: var(--text-faint);
+  max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.thread-active-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--text-dim); flex-shrink: 0;
+}
+.thread-item:not(.active) .thread-active-dot { display: none; }
+
+.thread-list-flat { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+
 /* ============ 中栏（对话流 + Composer） ============ */
 .thread-col {
   background: var(--glass-canvas);
