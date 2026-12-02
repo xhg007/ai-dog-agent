@@ -55,37 +55,37 @@ type devSearchArgs struct {
 }
 
 type devReadGoDocArgs struct {
-	PackageURL string `json:"package_url" jsonschema:"Go 包路径，如 golang.org/x/net/html"`
+	PackageURL string `json:"package_url" jsonschema:"Go 包路径，也可直接传 pkg.go.dev 链接，如 golang.org/x/net/html"`
 	Offset     int    `json:"offset,omitempty" jsonschema:"起始行号(从0开始)"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"读取行数(默认100)"`
 }
 
 type devWithinGoDocArgs struct {
-	PackageURL string `json:"package_url" jsonschema:"Go 包路径，如 golang.org/x/net/html"`
+	PackageURL string `json:"package_url" jsonschema:"Go 包路径，也可直接传 pkg.go.dev 链接，如 golang.org/x/net/html"`
 	Keyword    string `json:"keyword" jsonschema:"在文档中检索的关键词"`
 	MaxMatches int    `json:"max_matches,omitempty" jsonschema:"命中上限(默认10)"`
 }
 
 type devReadRustDocArgs struct {
-	CrateURL string `json:"crate_url" jsonschema:"crate 名或路径，如 serde、serde/de"`
+	CrateURL string `json:"crate_url" jsonschema:"crate 名或路径，也可直接传 docs.rs 链接，如 serde、serde/de"`
 	Offset   int    `json:"offset,omitempty" jsonschema:"起始行号(从0开始)"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"读取行数(默认100)"`
 }
 
 type devWithinRustDocArgs struct {
-	CrateURL   string `json:"crate_url" jsonschema:"crate 名或路径，如 serde、tokio/runtime"`
+	CrateURL   string `json:"crate_url" jsonschema:"crate 名或路径，也可直接传 docs.rs 链接，如 serde、tokio/runtime"`
 	Keyword    string `json:"keyword" jsonschema:"在文档中检索的关键词"`
 	MaxMatches int    `json:"max_matches,omitempty" jsonschema:"命中上限(默认10)"`
 }
 
 type devReadPyDocArgs struct {
-	ModuleName string `json:"module_name" jsonschema:"Python 模块名，如 json、os.path"`
+	ModuleName string `json:"module_name" jsonschema:"Python 模块名，也可直接传 docs.python.org 链接，如 json、os.path"`
 	Offset     int    `json:"offset,omitempty" jsonschema:"起始行号(从0开始)"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"读取行数(默认100)"`
 }
 
 type devWithinPyDocArgs struct {
-	ModuleName string `json:"module_name" jsonschema:"Python 模块名，如 json、os.path"`
+	ModuleName string `json:"module_name" jsonschema:"Python 模块名，也可直接传 docs.python.org 链接，如 json、os.path"`
 	Keyword    string `json:"keyword" jsonschema:"在文档中检索的关键词"`
 	MaxMatches int    `json:"max_matches,omitempty" jsonschema:"命中上限(默认10)"`
 }

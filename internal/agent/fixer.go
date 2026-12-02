@@ -64,7 +64,10 @@ func BuildFixer(ctx context.Context, ws *workspace.Manager, cm model.BaseChatMod
 		Instruction: instruction,
 		Model:       cm,
 		ToolsConfig: adk.ToolsConfig{
-			ToolsNodeConfig: compose.ToolsNodeConfig{Tools: toolList},
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               toolList,
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			},
 		},
 		MaxIterations: DefaultWorkMaxSteps,
 	})

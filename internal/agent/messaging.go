@@ -163,7 +163,7 @@ func (r *Registry) SendMessage(ctx context.Context, sessionID, from string,
 					})
 				}
 				if res.Usage != nil {
-					limits := WorkLimits(target.spec.Budget)
+					limits := WorkLimits(target.spec.Budget, target.model.EffectiveContextWindow())
 					inTok := int64(res.Usage.PromptTokens)
 					outTok := int64(res.Usage.CompletionTokens)
 					costIn := float64(inTok) / 1e6 * target.model.PriceIn

@@ -14,7 +14,7 @@ import (
 )
 
 func TestWorkLimitsDefaultsAndOverride(t *testing.T) {
-	def := WorkLimits(agentspec.Budget{})
+	def := WorkLimits(agentspec.Budget{}, 0)
 	if def.MaxSteps != DefaultWorkMaxSteps || def.MaxTokens != DefaultWorkMaxTokens ||
 		def.MaxToolCalls != DefaultWorkMaxToolCalls || def.MaxCost != DefaultWorkMaxCost ||
 		def.MaxDuration != DefaultMaxDuration || def.MaxRetries != DefaultMaxRetries {
@@ -23,14 +23,42 @@ func TestWorkLimitsDefaultsAndOverride(t *testing.T) {
 	custom := WorkLimits(agentspec.Budget{
 		MaxSteps: 5, MaxTokens: 1000, MaxDurationSeconds: 30,
 		MaxToolCalls: 3, MaxCost: 0.5, MaxRetries: 1,
-	})
+	}, 0)
 	if custom.MaxSteps != 5 || custom.MaxTokens != 1000 || custom.MaxDuration != 30*time.Second ||
 		custom.MaxToolCalls != 3 || custom.MaxCost != 0.5 || custom.MaxRetries != 1 {
 		t.Fatalf("work 覆盖上限不符: %+v", custom)
 	}
-	main := MainLimits(agentspec.Budget{})
+	main := MainLimits(agentspec.Budget{}, 0)
 	if main.MaxSteps != DefaultMainMaxSteps || main.MaxTokens != DefaultMainMaxTokens {
 		t.Fatalf("主 Agent 默认上限不符: %+v", main)
+	}
+}
+
+// TestTokenBudgetFollowsContextWindow 未显式配置时 Token 预算随模型上下文窗口放大，
+// 显式配置优先；窗口小于保守默认值时维持默认值。
+func TestTokenBudgetFollowsContextWindow(t *testing.T) {
+	const longWindow = 1_000_000
+
+	longWork := WorkLimits(agentspec.Budget{}, longWindow)
+	if longWork.MaxTokens != longWindow {
+		t.Fatalf("1M 窗口的 work agent 预算应放大到 %d: %+v", longWindow, longWork)
+	}
+	longMain := MainLimits(agentspec.Budget{}, longWindow)
+	if longMain.MaxTokens != longWindow {
+		t.Fatalf("1M 窗口的主 Agent 预算应放大到 %d: %+v", longWindow, longMain)
+	}
+	// 显式配置优先于窗口推导
+	explicit := MainLimits(agentspec.Budget{MaxTokens: 42}, longWindow)
+	if explicit.MaxTokens != 42 {
+		t.Fatalf("显式 max_tokens 应优先: %+v", explicit)
+	}
+	// 窗口小于保守默认值：保持默认值，不被压低
+	small := MainLimits(agentspec.Budget{}, 32000)
+	if small.MaxTokens != DefaultMainMaxTokens {
+		t.Fatalf("小窗口不应压低默认预算: %+v", small)
+	}
+	if got := TokenBudgetFor(0, DefaultMainMaxTokens); got != DefaultMainMaxTokens {
+		t.Fatalf("窗口未知时应回退默认预算: %d", got)
 	}
 }
 

@@ -31,6 +31,26 @@ func pageLines(document string, offset, limit int) (string, int, bool) {
 	return strings.Join(lines[offset:end], "\n"), total, hasMore
 }
 
+// normalizeDocSlug 把用户/模型常传的文档站点 URL 归一化为包路径或模块名：
+// https://pkg.go.dev/golang.org/x/net/html → golang.org/x/net/html；同时去掉
+// 首尾空白与首尾 "/"。非 URL 形式的输入原样返回（仍由 validateDocSlug 校验）。
+func normalizeDocSlug(s string) string {
+	s = strings.TrimSpace(s)
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{
+		"https://pkg.go.dev/", "http://pkg.go.dev/",
+		"https://docs.rs/", "http://docs.rs/",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			s = s[len(prefix):]
+			break
+		}
+	}
+	s = strings.TrimPrefix(s, "/")
+	s = strings.TrimSuffix(s, "/")
+	return s
+}
+
 // validateDocSlug 校验将要拼进固定域名的包路径 / crate 名 / 模块名。
 // 只允许字母、数字与 / . - _ ~，并拒绝协议、绝对路径与 ..，避免越域抓取。
 func validateDocSlug(kind, s string) error {

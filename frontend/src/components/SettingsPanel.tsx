@@ -757,6 +757,11 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                           <Input type="number" value={m.priceOut}
                             onClick={e => e.stopPropagation()}
                             onChange={e => updateModel(m.id, { priceOut: Number(e.target.value) })} />
+                          <Label>上下文窗口</Label>
+                          <Input type="number" value={m.contextWindow ?? 0}
+                            placeholder="0 = 未配置（按 32k 估算）"
+                            onClick={e => e.stopPropagation()}
+                            onChange={e => updateModel(m.id, { contextWindow: Number(e.target.value) })} />
                           <Label>超时（秒）</Label>
                           <Input type="number" value={m.timeoutSeconds ?? 0}
                             placeholder="0 = 默认 300"
@@ -819,6 +824,11 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                         <Input type="number" value={m.priceOut}
                           onClick={e => e.stopPropagation()}
                           onChange={e => updateModel(m.id, { priceOut: Number(e.target.value) })} />
+                        <Label>上下文窗口</Label>
+                        <Input type="number" value={m.contextWindow ?? 0}
+                          placeholder="0 = 未配置（按 32k 估算）"
+                          onClick={e => e.stopPropagation()}
+                          onChange={e => updateModel(m.id, { contextWindow: Number(e.target.value) })} />
                         <Label>超时（秒）</Label>
                         <Input type="number" value={m.timeoutSeconds ?? 0}
                           placeholder="0 = 默认 300"
@@ -1030,6 +1040,7 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                       onChange={e => updateAgent(i, { budget: { ...(a.budget ?? {}), max_steps: Number(e.target.value) } })} />
                     <Label>最大 Token</Label>
                     <Input type="number" value={a.budget?.max_tokens ?? 0}
+                      placeholder="0 = 跟随模型上下文窗口"
                       onChange={e => updateAgent(i, { budget: { ...(a.budget ?? {}), max_tokens: Number(e.target.value) } })} />
                     <Label>最大时长(秒)</Label>
                     <Input type="number" value={a.budget?.max_duration_seconds ?? 0}
@@ -1158,13 +1169,14 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
                       onChange={v => patchMain({ mcp_servers: v })}
                     />
                   </div>
-                  <div className="settings-subhead">执行预算（0 = 默认值）</div>
+                  <div className="settings-subhead">执行预算（0 = 按模型上下文窗口自动）</div>
                   <div className="form-grid">
                     <Label>最大步骤</Label>
                     <Input type="number" value={main.budget?.max_steps ?? 0}
                       onChange={e => patchMain({ budget: { ...(main.budget ?? {}), max_steps: Number(e.target.value) } })} />
                     <Label>最大 Token</Label>
                     <Input type="number" value={main.budget?.max_tokens ?? 0}
+                      placeholder="0 = 跟随模型上下文窗口"
                       onChange={e => patchMain({ budget: { ...(main.budget ?? {}), max_tokens: Number(e.target.value) } })} />
                     <Label>最大时长(秒)</Label>
                     <Input type="number" value={main.budget?.max_duration_seconds ?? 0}

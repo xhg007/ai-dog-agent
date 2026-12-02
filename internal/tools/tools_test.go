@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -333,5 +334,126 @@ func TestGitNonRepoReturnsHint(t *testing.T) {
 		t.Fatalf("GitDiff 非 git 仓库不应返回 error: %v", err)
 	} else if !strings.Contains(out, "不是 git 仓库") {
 		t.Fatalf("GitDiff 提示不符: %q", out)
+	}
+}
+
+// withSearchEngine 强制指定检索后端；Cleanup 恢复自动检测。
+func withSearchEngine(t *testing.T, engine string) {
+	t.Helper()
+	old := searchEngineOverride
+	searchEngineOverride = engine
+	t.Cleanup(func() { searchEngineOverride = old })
+}
+
+// TestSearchCodeGlobPath 带路径的 glob 按相对路径匹配（此前只匹配文件名，永远 0 命中）。
+func TestSearchCodeGlobPath(t *testing.T) {
+	withSearchEngine(t, "builtin")
+	ws := setupWS(t)
+	root := ws.Root()
+	writeFile(t, root, "src/a.go", "needle\n")
+	writeFile(t, root, "other/a.go", "needle\n")
+	writeFile(t, root, "src/b.txt", "needle\n")
+
+	hits, err := SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern: "needle", Glob: "src/*.go", MaxResults: 100,
+	})
+	if err != nil {
+		t.Fatalf("检索失败: %v", err)
+	}
+	if len(hits) != 1 || hits[0].File != "src/a.go" {
+		t.Fatalf("src/*.go 应只命中 src/a.go，got %+v", hits)
+	}
+}
+
+// TestSearchCodeGlobDoubleStar ** 跨目录且可匹配零层目录。
+func TestSearchCodeGlobDoubleStar(t *testing.T) {
+	withSearchEngine(t, "builtin")
+	ws := setupWS(t)
+	root := ws.Root()
+	writeFile(t, root, "src/a.go", "needle\n")
+	writeFile(t, root, "src/deep/b.go", "needle\n")
+	writeFile(t, root, "other/c.go", "needle\n")
+
+	hits, err := SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern: "needle", Glob: "src/**/*.go", MaxResults: 100,
+	})
+	if err != nil {
+		t.Fatalf("检索失败: %v", err)
+	}
+	files := map[string]bool{}
+	for _, h := range hits {
+		files[h.File] = true
+	}
+	if len(hits) != 2 || !files["src/a.go"] || !files["src/deep/b.go"] {
+		t.Fatalf("src/**/*.go 应命中 src/a.go 与 src/deep/b.go，got %+v", hits)
+	}
+}
+
+// TestSearchCodeIgnoreCase 忽略大小写选项。
+func TestSearchCodeIgnoreCase(t *testing.T) {
+	withSearchEngine(t, "builtin")
+	ws := setupWS(t)
+	writeFile(t, ws.Root(), "a.txt", "Hello World\nhello world\n")
+
+	sensitive, err := SearchCodeWith(context.Background(), ws, SearchOptions{Pattern: "hello", MaxResults: 100})
+	if err != nil {
+		t.Fatalf("检索失败: %v", err)
+	}
+	if len(sensitive) != 1 {
+		t.Fatalf("大小写敏感应只命中 1 处，got %+v", sensitive)
+	}
+	insensitive, err := SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern: "hello", IgnoreCase: true, MaxResults: 100,
+	})
+	if err != nil {
+		t.Fatalf("检索失败: %v", err)
+	}
+	if len(insensitive) != 2 {
+		t.Fatalf("忽略大小写应命中 2 处，got %+v", insensitive)
+	}
+}
+
+// TestSearchCodeRipgrepBackend ripgrep 后端遵守忽略目录与路径 glob。
+func TestSearchCodeRipgrepBackend(t *testing.T) {
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Skip("未安装 ripgrep")
+	}
+	withSearchEngine(t, "rg")
+	ws := setupWS(t)
+	root := ws.Root()
+	writeFile(t, root, "node_modules/x.txt", "needle\n")
+	writeFile(t, root, "src/a.go", "needle\n")
+	writeFile(t, root, "src/b.txt", "needle\n")
+
+	hits, err := SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern: "needle", Glob: "src/*.go", MaxResults: 100,
+	})
+	if err != nil {
+		t.Fatalf("rg 检索失败: %v", err)
+	}
+	if len(hits) != 1 || hits[0].File != "src/a.go" {
+		t.Fatalf("rg 应只命中 src/a.go，got %+v", hits)
+	}
+}
+
+// TestSearchCodeGrepBackend grep 后端遵守忽略目录。
+func TestSearchCodeGrepBackend(t *testing.T) {
+	if _, err := exec.LookPath("grep"); err != nil {
+		t.Skip("未安装 grep")
+	}
+	withSearchEngine(t, "grep")
+	ws := setupWS(t)
+	root := ws.Root()
+	writeFile(t, root, "node_modules/x.txt", "needle\n")
+	writeFile(t, root, "src/a.go", "needle\n")
+
+	hits, err := SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern: "needle", Glob: "*.go", MaxResults: 100,
+	})
+	if err != nil {
+		t.Fatalf("grep 检索失败: %v", err)
+	}
+	if len(hits) != 1 || hits[0].File != "src/a.go" {
+		t.Fatalf("grep 应只命中 src/a.go，got %+v", hits)
 	}
 }

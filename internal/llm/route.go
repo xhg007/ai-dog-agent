@@ -94,8 +94,8 @@ func BuildWorkModelChain(ctx context.Context, mgr *config.Manager, agentID, user
 	case 0:
 		return nil, "", config.ModelConfig{}, fmt.Errorf("无可用模型配置（检查 API Key 与 Model ID）")
 	case 1:
-		return chain[0].CM, chain[0].Name, actualPrimary, nil
+		return WithStreamRetry(chain[0].CM, 0), chain[0].Name, actualPrimary, nil
 	default:
-		return NewFallbackModel(chain, notify), chain[0].Name, actualPrimary, nil
+		return WithStreamRetry(NewFallbackModel(chain, notify), 0), chain[0].Name, actualPrimary, nil
 	}
 }

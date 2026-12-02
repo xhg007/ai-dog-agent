@@ -87,6 +87,12 @@ func TestBuildWorkModelChain_PrimaryAndFallbackOrder(t *testing.T) {
 		}
 		f, ok := cm.(*FallbackModel)
 		if !ok {
+			// Build*ModelChain 统一在链外层包了一层流式重连装饰器，先解包。
+			if retry, isRetry := cm.(*streamRetryModel); isRetry {
+				f, ok = retry.inner.(*FallbackModel)
+			}
+		}
+		if !ok {
 			t.Fatalf("spec=%q: 应为 FallbackModel，实际 %T", c.spec, cm)
 		}
 		if len(f.chain) != 3 || f.chain[0].Name != c.wantFirst {

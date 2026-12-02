@@ -10,12 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"ai-dog-agent/internal/indexer/treesitter"
 	"ai-dog-agent/internal/workspace"
 )
 
@@ -193,103 +191,15 @@ func ListFiles(ws *workspace.Manager, dir string, recursive bool, maxEntries int
 	return entries, nil
 }
 
-// SearchCode 在 workspace 内检索代码。
-// pattern 为字面串或正则（isRegex）；glob 过滤文件名（如 "*.go"，空为全部）。
+// SearchCode 在 workspace 内检索代码（兼容旧签名：大小写敏感、自动选择后端）。
+// 需要大小写不敏感或更多选项时用 SearchCodeWith。
 func SearchCode(ws *workspace.Manager, pattern, glob string, isRegex bool, maxResults int) ([]SearchHit, error) {
-	if maxResults <= 0 {
-		maxResults = 100
-	}
-	if maxResults > 500 {
-		maxResults = 500
-	}
-	root := ws.Root()
-	if root == "" {
-		return nil, workspace.ErrNoWorkspace
-	}
-
-	// 符号索引用于给命中行附加所属函数/类；索引不可用时降级为纯文本检索。
-	idx := treesitter.ForWorkspace(root)
-	if err := idx.EnsureFresh(context.Background()); err != nil {
-		idx = nil
-	}
-
-	var re *regexp.Regexp
-	if isRegex {
-		var err error
-		re, err = regexp.Compile(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("非法正则: %w", err)
-		}
-	} else {
-		re = regexp.MustCompile(regexp.QuoteMeta(pattern))
-	}
-
-	var globRe *regexp.Regexp
-	if glob != "" {
-		globRe = regexp.MustCompile(globToRegexp(glob))
-	}
-
-	var hits []SearchHit
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if p != root && ignoreDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if globRe != nil && !globRe.MatchString(d.Name()) {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil || isBinary(data) {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-		for i, line := range lines {
-			if re.MatchString(line) {
-				hit := SearchHit{File: rel, Line: i + 1, Text: truncate(line, 300)}
-				if idx != nil {
-					if sym := idx.SymbolAt(rel, i+1); sym != nil {
-						hit.Kind = string(sym.Kind)
-						hit.Symbol = sym.Name
-						hit.StartLine = sym.StartLine
-						hit.EndLine = sym.EndLine
-					}
-				}
-				hits = append(hits, hit)
-				if len(hits) >= maxResults {
-					return filepath.SkipAll
-				}
-			}
-		}
-		return nil
+	return SearchCodeWith(context.Background(), ws, SearchOptions{
+		Pattern:    pattern,
+		Glob:       glob,
+		IsRegex:    isRegex,
+		MaxResults: maxResults,
 	})
-	if err != nil && err != filepath.SkipAll {
-		return nil, err
-	}
-	return hits, nil
-}
-
-func globToRegexp(glob string) string {
-	var sb strings.Builder
-	sb.WriteString("^")
-	for _, c := range glob {
-		switch c {
-		case '*':
-			sb.WriteString(".*")
-		case '?':
-			sb.WriteString(".")
-		default:
-			sb.WriteString(regexp.QuoteMeta(string(c)))
-		}
-	}
-	sb.WriteString("$")
-	return sb.String()
 }
 
 func truncate(s string, n int) string {

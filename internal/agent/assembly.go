@@ -194,7 +194,10 @@ func BuildExplorer(ctx context.Context, ws *workspace.Manager, cm model.BaseChat
 		Instruction: instruction,
 		Model:       cm,
 		ToolsConfig: adk.ToolsConfig{
-			ToolsNodeConfig: compose.ToolsNodeConfig{Tools: toolList},
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               toolList,
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			},
 		},
 	})
 }
@@ -248,7 +251,7 @@ func BuildOrchestrator(ctx context.Context, ws *workspace.Manager, cm model.Base
 	appr *approval.Manager, backupRoot, sessionID string, whitelist []string,
 	prompt PromptData, extraTools []tool.BaseTool, limits Limits) (adk.Agent, error) {
 	if limits.MaxSteps <= 0 {
-		limits = MainLimits(agentspec.Budget{})
+		limits = MainLimits(agentspec.Budget{}, 0)
 	}
 	orchTools, err := OrchestratorTools(ctx, ws, cm, appr, backupRoot, sessionID, whitelist, extraTools)
 	if err != nil {
@@ -270,7 +273,10 @@ func BuildOrchestrator(ctx context.Context, ws *workspace.Manager, cm model.Base
 		Instruction: instruction,
 		Model:       cm,
 		ToolsConfig: adk.ToolsConfig{
-			ToolsNodeConfig:    compose.ToolsNodeConfig{Tools: orchTools},
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               orchTools,
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			},
 			EmitInternalEvents: true, // explorer 的内部事件流转发到主 Agent 事件流
 		},
 		MaxIterations:    limits.MaxSteps, // ADK 硬上限；步骤/工具/Token/成本由 Runtime 外层计数
@@ -282,7 +288,7 @@ func BuildOrchestrator(ctx context.Context, ws *workspace.Manager, cm model.Base
 func newPlainOrchestrator(ctx context.Context, cm model.BaseChatModel,
 	prompt PromptData, extraTools []tool.BaseTool, limits Limits) (adk.Agent, error) {
 	if limits.MaxSteps <= 0 {
-		limits = MainLimits(agentspec.Budget{})
+		limits = MainLimits(agentspec.Budget{}, 0)
 	}
 	instruction, err := renderOrchestratorPrompt(prompt)
 	if err != nil {
@@ -298,7 +304,10 @@ func newPlainOrchestrator(ctx context.Context, cm model.BaseChatModel,
 	}
 	if len(extraTools) > 0 {
 		cfg.ToolsConfig = adk.ToolsConfig{
-			ToolsNodeConfig: compose.ToolsNodeConfig{Tools: extraTools},
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               extraTools,
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			},
 		}
 	}
 	return adk.NewChatModelAgent(ctx, cfg)

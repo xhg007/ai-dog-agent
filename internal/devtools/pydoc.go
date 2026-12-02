@@ -104,6 +104,7 @@ func loadPyModIndex() ([]pyModEntry, error) {
 }
 
 func fetchPyDoc(moduleName string) (string, error) {
+	moduleName = normalizeDocSlug(moduleName)
 	if err := validateDocSlug("module_name", moduleName); err != nil {
 		return "", err
 	}

@@ -225,7 +225,10 @@ func Catalog(ctx context.Context, ws *workspace.Manager, deps CatalogDeps, names
 func ShellTool(ws *workspace.Manager, whitelist []string, appr *approval.Manager,
 	sessionID string) (tool.BaseTool, error) {
 	return utils.InferTool(ToolRunShell,
-		"在项目工作区内执行 Shell 命令。白名单内命令免审批直接执行；白名单外命令需用户审批。命令不经 shell 解释（无注入面）。",
+		"在项目工作区内执行 Shell 命令。白名单内命令免审批直接执行；白名单外命令需用户审批。"+
+			"可执行文件（go/git 等）直接运行；PowerShell cmdlet（Get-Content/Get-ChildItem 等）与别名（dir/ls/cat/type）"+
+			"经 PowerShell 解释执行，只读 cmdlet 且命令不含 ; | & > < $ 括号 反引号等元字符时免审批，其余需用户审批。"+
+			"读文件内容优先用 read_file（UTF-8 安全）；用 Get-Content 时按需加 -Encoding UTF8，否则中文可能乱码。",
 		func(ctx context.Context, args ShellArgs) (string, error) {
 			return ShellRun(ctx, ws, whitelist, appr, sessionID, args.Command)
 		})

@@ -63,22 +63,36 @@ func HardIterationLimit(maxTurns, maxSteps int) int {
 	return DefaultWorkMaxSteps
 }
 
-// WorkLimits 按 work agent 的 Budget 计算上限；零值回退 work 默认值。
-func WorkLimits(b agentspec.Budget) Limits {
+// WorkLimits 按 work agent 的 Budget 与所用模型的上下文窗口计算上限；
+// Budget 零值回退 work 默认值，Token 预算未显式配置时随模型窗口放大。
+func WorkLimits(b agentspec.Budget, contextWindow int) Limits {
 	return limitsWithDefaults(b, Limits{
-		MaxSteps: DefaultWorkMaxSteps, MaxTokens: DefaultWorkMaxTokens,
+		MaxSteps: DefaultWorkMaxSteps,
+		MaxTokens: TokenBudgetFor(contextWindow, DefaultWorkMaxTokens),
 		MaxDuration: DefaultMaxDuration, MaxToolCalls: DefaultWorkMaxToolCalls,
 		MaxCost: DefaultWorkMaxCost, MaxRetries: DefaultMaxRetries,
 	})
 }
 
-// MainLimits 按主 Agent 的项目级 Budget 计算上限；零值回退主 Agent 默认值。
-func MainLimits(b agentspec.Budget) Limits {
+// MainLimits 按主 Agent 的项目级 Budget 与所用模型的上下文窗口计算上限；
+// Budget 零值回退主 Agent 默认值，Token 预算未显式配置时随模型窗口放大。
+func MainLimits(b agentspec.Budget, contextWindow int) Limits {
 	return limitsWithDefaults(b, Limits{
-		MaxSteps: DefaultMainMaxSteps, MaxTokens: DefaultMainMaxTokens,
+		MaxSteps: DefaultMainMaxSteps,
+		MaxTokens: TokenBudgetFor(contextWindow, DefaultMainMaxTokens),
 		MaxDuration: DefaultMaxDuration, MaxToolCalls: DefaultMainMaxToolCalls,
 		MaxCost: DefaultMainMaxCost, MaxRetries: DefaultMaxRetries,
 	})
+}
+
+// TokenBudgetFor 计算未显式配置时的累计 Token 预算：以模型上下文窗口为准，
+// 且不低于 base 保守默认值。这样 1M 窗口的模型（如 deepseek-flash）不会被
+// 写死的 200k 预算提前终止；窗口未知或小于 base 时维持 base 不变。
+func TokenBudgetFor(contextWindow int, base int64) int64 {
+	if int64(contextWindow) > base {
+		return int64(contextWindow)
+	}
+	return base
 }
 
 func limitsWithDefaults(b agentspec.Budget, def Limits) Limits {

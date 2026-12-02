@@ -2,21 +2,37 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"ai-dog-agent/internal/approval"
 	"ai-dog-agent/internal/winproc"
 	"ai-dog-agent/internal/workspace"
 )
 
-// ShellRun 在 workspace 内执行 Shell 命令（不经 cmd/PowerShell 解释，无注入面）。
+// ShellRun 在 workspace 内执行 Shell 命令。
 //
 // 安全策略（FR-4.2 / spec 3.3）：
+//   - 命令首 token 能解析为真实可执行文件时（go/git 等）直接 exec，不经 shell
+//     解释，无注入面；
+//   - 首 token 解析不到可执行文件时（PowerShell cmdlet 如 Get-Content、
+//     Get-ChildItem，或 dir/ls 这类 PowerShell 别名、shell 内建）回退到系统
+//     shell 解释执行；解释执行可被 `;`、管道、重定向串联任意命令，因此只有
+//     「内建只读 cmdlet + 整条命令不含 shell 元字符」免审批，其余一律强制审批；
 //   - 白名单内命令免审批直接执行；白名单外命令必须经审批门（无审批器时拒绝）；
 //   - go / git 即使在白名单内，也仅放行只读子命令，其余子命令（install/get、
 //     push/commit/reset 等）强制审批；
@@ -50,6 +66,26 @@ func ShellRunResult(ctx context.Context, ws *workspace.Manager, whitelist []stri
 		return "", -1, fmt.Errorf("命令为空")
 	}
 	prog, args := fields[0], fields[1:]
+
+	// 首 token 不是 PATH 中的可执行文件：PowerShell cmdlet / 别名 / shell 内建，
+	// 只能交给系统 shell 解释执行。解释执行会让白名单不再是硬边界（`;`、管道、
+	// 重定向都能串联任意命令），因此仅「内建只读 cmdlet + 无 shell 元字符」免审批。
+	if !hasExecutable(prog) {
+		if !shellReadOnly(prog, command) {
+			if appr == nil {
+				return "", -1, fmt.Errorf("命令 %q 需经 shell 解释执行且无审批通道，已拒绝执行", command)
+			}
+			preview := "命令: " + command + "\n（该命令需经 PowerShell/shell 解释执行，需要审批）"
+			if _, err := appr.RequestContext(ctx, sessionID, "run_shell", command, preview); err != nil {
+				return "", -1, err
+			}
+		}
+		shellProg, shellArgs, err := shellInvocation(command)
+		if err != nil {
+			return "", -1, err
+		}
+		return runCommand(ctx, ws, shellProg, shellArgs)
+	}
 
 	allowed, needsApproval := classifyCommand(prog, args, whitelist)
 	if needsApproval || !allowed {
@@ -88,10 +124,16 @@ func runCommand(ctx context.Context, ws *workspace.Manager, prog string, args []
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, prog, args...)
 	cmd.Dir = ws.Root()
+	// 子进程若把管道留给孙进程，Wait 可能无限阻塞：超过宽限期强制关闭
+	cmd.WaitDelay = 5 * time.Second
 	// GUI 进程没有控制台：阻止子进程分配可见窗口
 	winproc.HideConsole(cmd)
-	out, e := cmd.CombinedOutput()
-	text = truncateOutput(string(out), MaxShellOutput)
+	// 有界收集：命令可能无限打印，CombinedOutput 会把输出全读进内存直到进程退出
+	out := newCommandOutput(outputHeadBytes, outputTailBytes)
+	cmd.Stdout = out
+	cmd.Stderr = out
+	e := cmd.Run()
+	text = out.String()
 	if e != nil {
 		// 父 ctx 取消 = 用户中断；与自身超时区分开，便于前端提示
 		if ctx.Err() != nil {
@@ -108,6 +150,106 @@ func runCommand(ctx context.Context, ws *workspace.Manager, prog string, args []
 		return "", -1, fmt.Errorf("启动命令失败: %w", e)
 	}
 	return text, 0, nil
+}
+
+// hasExecutable 判断首 token 是否为 PATH 中可解析的可执行文件。
+// 解析不到时说明它是 PowerShell cmdlet / 别名 / shell 内建，需由 shell 解释执行。
+func hasExecutable(prog string) bool {
+	if prog == "" || strings.ContainsAny(prog, " \t") {
+		return false
+	}
+	_, err := exec.LookPath(prog)
+	return err == nil
+}
+
+// readOnlyCmdlets 是允许经 shell 解释执行且免审批的只读 cmdlet 与别名。
+// 只收只读命令：写文件、改系统状态、执行外部程序的 cmdlet 一律不在内。
+var readOnlyCmdlets = map[string]bool{
+	// 文件 / 目录 / 内容查询
+	"get-content": true, "gc": true, "cat": true, "type": true,
+	"get-childitem": true, "gci": true, "dir": true, "ls": true,
+	"get-item": true, "gi": true, "get-itemproperty": true, "gp": true,
+	"select-string": true, "sls": true, "test-path": true,
+	"resolve-path": true, "get-filehash": true,
+	// 位置 / 帮助 / 环境
+	"get-location": true, "pwd": true, "gl": true,
+	"get-help": true, "help": true,
+	"get-command": true, "gcm": true,
+	"get-date": true, "get-process": true, "gps": true,
+	// 纯输出
+	"write-output": true, "echo": true,
+	// 对象查看（常与只读输入搭配）
+	"measure-object": true, "compare-object": true, "group-object": true,
+	"select-object": true, "sort-object": true,
+}
+
+// shellMetaChars 会让 shell 把一条命令变成多条：命令分隔、管道、重定向、
+// 子表达式、变量展开、脚本块、换行。出现任一字符即不可走「只读免审批」通道。
+const shellMetaChars = ";|&><$()`{}" + "\r\n"
+
+// shellReadOnly 判定回退到 shell 解释执行的命令能否免审批：
+// 首 token 必须是内建只读 cmdlet/别名，且整条命令不含 shell 元字符。
+// 引号内的元字符同样判为需审批（fail-closed：多弹一次审批好过放行串联命令）。
+func shellReadOnly(prog, command string) bool {
+	if strings.ContainsAny(command, shellMetaChars) {
+		return false
+	}
+	return readOnlyCmdlets[strings.ToLower(prog)]
+}
+
+// psUTF8Prologue 让捕获到的 PowerShell 输出使用 UTF-8，而不是控制台代码页
+// （中文 Windows 为 CP936）。每项赋值单独守卫：没有控制台或处于
+// ConstrainedLanguage 时 [Console]::OutputEncoding 会抛错，不能让这个错误跳过
+// 后续设置，也不能让它出现在每条命令的输出之前。
+const psUTF8Prologue = "if($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'){try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{};try{$OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{}};"
+
+// shellInvocation 返回解释执行整条命令的 shell 程序与参数。
+//
+// Windows 使用 Windows PowerShell，并把脚本以 -EncodedCommand（base64 UTF-16LE）
+// 传入：引号、反斜杠路径和中文都不会被命令行解析破坏。脚本开头把控制台输出
+// 编码设为 UTF-8，避免 GUI（无控制台）进程里中文输出变成 GBK 乱码；结尾把
+// 原生命令退出码或 cmdlet 失败状态映射为进程退出码，模型才能看到失败。
+func shellInvocation(command string) (string, []string, error) {
+	if runtime.GOOS == "windows" {
+		prog, err := windowsPowerShell()
+		if err != nil {
+			return "", nil, err
+		}
+		script := psUTF8Prologue + "$ProgressPreference='SilentlyContinue';" + command +
+			"; if ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }"
+		return prog, []string{"-NoProfile", "-NonInteractive", "-NoLogo",
+			"-EncodedCommand", encodePowerShellScript(script)}, nil
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return "", nil, fmt.Errorf("系统未提供 sh，无法解释执行 %q: %w", command, err)
+	}
+	return sh, []string{"-c", command}, nil
+}
+
+// windowsPowerShell 定位 Windows PowerShell：先查 PATH，再回退系统目录
+// （GUI 进程的 PATH 未必包含 System32\WindowsPowerShell\v1.0）。
+func windowsPowerShell() (string, error) {
+	if p, err := exec.LookPath("powershell"); err == nil {
+		return p, nil
+	}
+	if root := os.Getenv("SystemRoot"); root != "" {
+		p := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("未找到 powershell，无法解释执行命令")
+}
+
+// encodePowerShellScript 编码 -EncodedCommand 要求的 base64(UTF-16LE) 脚本。
+func encodePowerShellScript(script string) string {
+	units := utf16.Encode([]rune(script))
+	buf := make([]byte, len(units)*2)
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(buf[i*2:], u)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
 }
 
 // splitCommand 按空白分词，支持单/双引号包裹含空格的参数。
@@ -232,21 +374,114 @@ func containsToken(whitelist []string, prog string) bool {
 // MaxShellOutput 命令输出截断上限：64KB（FR-3.5）。
 const MaxShellOutput = 64 << 10
 
+// 单次命令在内存中保留的输出量：开头 + 结尾，合计不超过 MaxShellOutput。
+// 结尾单独保留，因为编译/测试失败信息通常打印在最后。
+const (
+	outputHeadBytes = MaxShellOutput * 3 / 4
+	outputTailBytes = MaxShellOutput - outputHeadBytes
+)
+
+// commandOutput 有界收集子进程的 stdout/stderr：保留开头 headLimit 与结尾
+// tailLimit 字节，中间丢弃并插入提示（参考 shellrun 的 boundedBuffer 做法）。
+// 命令可能无限打印，全量收集会一直吃到进程退出；Write 始终报告全部字节已消费，
+// 避免把安全上限变成子进程的短写失败。
+type commandOutput struct {
+	mu        sync.Mutex
+	head      []byte
+	tail      []byte
+	headLimit int
+	tailLimit int
+	dropped   bool
+}
+
+func newCommandOutput(headLimit, tailLimit int) *commandOutput {
+	return &commandOutput{headLimit: headLimit, tailLimit: tailLimit}
+}
+
+func (o *commandOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	written := len(p)
+	if room := o.headLimit - len(o.head); room > 0 && len(p) > 0 {
+		n := min(room, len(p))
+		o.head = append(o.head, p[:n]...)
+		p = p[n:]
+	}
+	if len(p) > 0 {
+		o.dropped = true
+		o.tail = appendBoundedTail(o.tail, p, o.tailLimit)
+	}
+	return written, nil
+}
+
+// String 返回解码后的输出；中间有丢失时插入省略提示。
+func (o *commandOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	head := decodeShellOutput(o.head)
+	if !o.dropped {
+		return head + decodeShellOutput(o.tail)
+	}
+	tail := decodeShellOutput(o.tail)
+	return head + fmt.Sprintf("\n…（输出过长，已省略中间部分：保留开头 %d 字节、结尾 %d 字节）\n",
+		len(o.head), len(o.tail)) + tail
+}
+
+// appendBoundedTail 把 p 追加到 dst 并只保留最后 limit 字节。
+func appendBoundedTail(dst, p []byte, limit int) []byte {
+	if limit <= 0 {
+		return nil
+	}
+	if len(p) >= limit {
+		return append(dst[:0], p[len(p)-limit:]...)
+	}
+	if overflow := len(dst) + len(p) - limit; overflow > 0 {
+		copy(dst, dst[overflow:])
+		dst = dst[:len(dst)-overflow]
+	}
+	return append(dst, p...)
+}
+
+// decodeShellOutput 把子进程输出解码为文本。Windows 控制台程序常按本地代码页
+// （简体中文为 GBK）输出，直接当 UTF-8 会变成替换字符；解码顺序：合法 UTF-8 →
+// 去掉缓冲边界切开的半个字符 → GB18030 → 保留可显示内容。
+func decodeShellOutput(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if utf8.Valid(raw) {
+		return string(raw)
+	}
+	if fixed, ok := fixUTF8Edges(raw); ok {
+		return string(fixed)
+	}
+	if decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw); err == nil {
+		return string(decoded)
+	}
+	return strings.ToValidUTF8(string(raw), "\uFFFD")
+}
+
+// fixUTF8Edges 判断无效字节只是缓冲边界被切开的半个字符：两端各最多去掉 3 字节，
+// 中间必须是合法 UTF-8。成立时返回修正后的文本，否则交回调用方按代码页解码。
+func fixUTF8Edges(b []byte) ([]byte, bool) {
+	const maxCut = 3
+	for head := 0; head <= maxCut && head < len(b); head++ {
+		for tail := 0; tail <= maxCut && head+tail < len(b); tail++ {
+			if cand := b[head : len(b)-tail]; utf8.Valid(cand) {
+				return cand, true
+			}
+		}
+	}
+	return nil, false
+}
+
 // shellTimeout 命令超时（包级变量便于测试注入）。
 var shellTimeout = 120 * time.Second
 
 // shellSem 进程内并发上限：同时 1 个 Shell 任务（FR-3.5）。
 var shellSem = make(chan struct{}, 1)
 
-// truncateOutput 截断超长输出并附提示（按 UTF-8 边界切断，避免半个中文字符）。
-func truncateOutput(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return truncateUTF8(s, max) + fmt.Sprintf("\n…（输出超长，已截断至 %d 字节）", max)
-}
-
 // ShellArgs run_shell 工具参数。
 type ShellArgs struct {
-	Command string `json:"command" jsonschema:"要执行的完整命令（首 token 为程序名，经空格分词，不经 shell 解释）"`
+	Command string `json:"command" jsonschema:"要执行的完整命令（首 token 为程序名或 PowerShell cmdlet/别名；程序直接执行，cmdlet 经 PowerShell 解释执行）"`
 }

@@ -113,6 +113,22 @@ func TestGoldenParsePyModIndex(t *testing.T) {
 	assertGolden(t, "pydoc_modindex.golden", sb.String())
 }
 
+// TestNormalizeDocSlug 模型常把文档站点 URL 直接传进来，归一化后应变成包路径。
+func TestNormalizeDocSlug(t *testing.T) {
+	cases := map[string]string{
+		"https://pkg.go.dev/github.com/duckdb/duckdb-go-bindings": "github.com/duckdb/duckdb-go-bindings",
+		"http://pkg.go.dev/golang.org/x/net/html/":                "golang.org/x/net/html",
+		"  golang.org/x/net/html  ":                               "golang.org/x/net/html",
+		"https://docs.rs/serde/":                                  "serde",
+		"serde":                                                   "serde",
+	}
+	for in, want := range cases {
+		if got := normalizeDocSlug(in); got != want {
+			t.Fatalf("normalizeDocSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestValidateDocSlug(t *testing.T) {
 	valid := []string{"golang.org/x/net/html", "serde", "serde-json/de", "os.path", "a_b~c"}
 	for _, s := range valid {

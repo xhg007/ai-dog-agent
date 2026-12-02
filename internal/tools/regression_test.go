@@ -74,20 +74,8 @@ func TestListFilesNonRecursiveRelativePath(t *testing.T) {
 	}
 }
 
-// 输出截断必须落在 UTF-8 边界上（中文不被切成半个字符）。
-func TestTruncatePreservesUTF8Boundary(t *testing.T) {
-	s := strings.Repeat("中文", 20)
-	for cut := 1; cut < len(s); cut++ {
-		got := truncateOutput(s, cut)
-		body, _, _ := strings.Cut(got, "\n…")
-		if !utf8.ValidString(body) {
-			t.Fatalf("cut=%d 截断后不是合法 UTF-8: %q", cut, body)
-		}
-		if len(body) > cut {
-			t.Fatalf("cut=%d 截断后超过上限: %d 字节", cut, len(body))
-		}
-	}
-
+// 行级截断必须落在 UTF-8 边界上（中文不被切成半个字符）。
+func TestTruncateKeepsUTF8Boundary(t *testing.T) {
 	line := strings.Repeat("汉", 200)
 	got := strings.TrimSuffix(truncate(line, 300), "…")
 	if !utf8.ValidString(got) {

@@ -59,12 +59,13 @@ func BuildWorkAgent(ctx context.Context, deps WorkAgentDeps, spec agentspec.Spec
 		return nil, fmt.Errorf("构建 work agent %q 需要已设置的工作区", spec.Name)
 	}
 
-	limits := WorkLimits(spec.Budget)
 	cm, _, modelCfg, err := llm.BuildWorkModelChain(ctx, deps.Config,
 		spec.AgentID, mainAgentID, spec.Model, notify)
 	if err != nil {
 		return nil, err
 	}
+	// Token 预算未显式配置时随该 Agent 所用模型的上下文窗口放大
+	limits := WorkLimits(spec.Budget, modelCfg.EffectiveContextWindow())
 
 	effective := deps.Config.Effective(deps.Workspace.Root())
 	toolList, err := tools.Catalog(ctx, deps.Workspace, tools.CatalogDeps{
@@ -110,7 +111,10 @@ func BuildWorkAgent(ctx context.Context, deps WorkAgentDeps, spec agentspec.Spec
 		Instruction: instruction,
 		Model:       cm,
 		ToolsConfig: adk.ToolsConfig{
-			ToolsNodeConfig: compose.ToolsNodeConfig{Tools: toolList},
+			ToolsNodeConfig: compose.ToolsNodeConfig{
+				Tools:               toolList,
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			},
 		},
 		MaxIterations:    HardIterationLimit(spec.MaxTurns, limits.MaxSteps),
 		ModelRetryConfig: retryConfig(limits.MaxRetries),

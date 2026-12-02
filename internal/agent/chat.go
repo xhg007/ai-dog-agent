@@ -437,6 +437,7 @@ func (s *ChatService) initAgentLocked(sess *chatSession) error {
 		prompt.Dispatches = ensureBuiltinExplorer(prompt.Dispatches)
 	}
 	// 项目级预算覆盖主 Agent 默认上限；无项目配置时用主 Agent 默认值。
+	// Token 预算未显式配置时随主模型上下文窗口放大（1M 窗口不再被 200k 卡住）。
 	eff := s.cfg.Effective(s.ws.Root())
 	var budget agentspec.Budget
 	var contextCfg agentspec.ContextConfig
@@ -444,7 +445,7 @@ func (s *ChatService) initAgentLocked(sess *chatSession) error {
 		budget = eff.Project.Main.Budget
 		contextCfg = eff.Project.Main.Context
 	}
-	limits := MainLimits(budget)
+	limits := MainLimits(budget, modelCfg.EffectiveContextWindow())
 	// 外部 MCP 工具 + 项目 Agent 分派工具：单个 MCP server 失败只跳过（不阻塞会话）
 	var extraTools []tool.BaseTool
 	if s.mcpMgr != nil {

@@ -66,6 +66,7 @@ func SearchWithinRustDoc(crateURL, keyword string, maxMatches int) (*RustDocSear
 }
 
 func fetchRustDoc(crateURL string) (string, error) {
+	crateURL = normalizeDocSlug(crateURL)
 	if err := validateDocSlug("crate_url", crateURL); err != nil {
 		return "", err
 	}

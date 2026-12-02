@@ -86,7 +86,9 @@ func SearchWithinGoDoc(packageURL, keyword string, maxMatches int) (*GoDocSearch
 }
 
 // fetchGoDoc 抓取并解析 pkg.go.dev 文档页，结果按 packageURL 缓存 30 分钟。
+// 接受 pkg.go.dev 链接形式，内部归一化为包路径。
 func fetchGoDoc(packageURL string) (string, error) {
+	packageURL = normalizeDocSlug(packageURL)
 	if err := validateDocSlug("package_url", packageURL); err != nil {
 		return "", err
 	}

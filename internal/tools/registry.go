@@ -28,10 +28,11 @@ type listArgs struct {
 }
 
 type searchArgs struct {
-	Pattern  string `json:"pattern" jsonschema:"检索内容(字面串或正则)"`
-	Glob     string `json:"glob,omitempty" jsonschema:"文件名过滤(如 *.go,空为全部)"`
-	IsRegex  bool   `json:"is_regex,omitempty" jsonschema:"pattern 是否为正则"`
-	MaxCount int    `json:"max_results,omitempty" jsonschema:"结果上限(默认100)"`
+	Pattern    string `json:"pattern" jsonschema:"检索内容(字面串或正则)"`
+	Glob       string `json:"glob,omitempty" jsonschema:"文件 glob，支持路径与 **（如 internal/**/*.go）；空为全部"`
+	IsRegex    bool   `json:"is_regex,omitempty" jsonschema:"pattern 是否为正则"`
+	IgnoreCase bool   `json:"ignore_case,omitempty" jsonschema:"是否忽略大小写"`
+	MaxCount   int    `json:"max_results,omitempty" jsonschema:"结果上限(默认100)"`
 }
 
 type searchSymbolsArgs struct {
@@ -104,9 +105,16 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 	toolList = append(toolList, listFilesTool)
 
 	searchCodeTool, err := utils.InferTool("search_code",
-		"在 workspace 内按行检索代码，返回 文件:行号:内容。默认忽略 .git/node_modules/dist/vendor。",
+		"在 workspace 内按行检索代码，返回 文件:行号:内容。自动选择后端（ripgrep → grep → 内置）；"+
+			"glob 支持路径与 **；默认忽略 .git/node_modules/dist/vendor 等。",
 		func(ctx context.Context, a searchArgs) (string, error) {
-			hits, err := SearchCode(ws, a.Pattern, a.Glob, a.IsRegex, a.MaxCount)
+			hits, err := SearchCodeWith(ctx, ws, SearchOptions{
+				Pattern:    a.Pattern,
+				Glob:       a.Glob,
+				IsRegex:    a.IsRegex,
+				IgnoreCase: a.IgnoreCase,
+				MaxResults: a.MaxCount,
+			})
 			if err != nil {
 				return "", err
 			}
@@ -114,6 +122,9 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 				return "未找到匹配内容", nil
 			}
 			out := fmt.Sprintf("共 %d 处命中:\n", len(hits))
+			if len(hits) >= normalizeMaxResults(a.MaxCount) {
+				out += "（已达到结果上限，可能还有更多命中）\n"
+			}
 			for _, h := range hits {
 				if h.Symbol != "" {
 					out += fmt.Sprintf("%s:%d: %s  [%s %s L%d-L%d]\n",
