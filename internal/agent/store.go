@@ -354,12 +354,29 @@ func (s *ChatService) restoreSessions() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 旧会话没有记录工作区：归属到当前工作区，避免切换线程时工作区不跟随。
+	curWS := ""
+	if s.ws != nil {
+		curWS = s.ws.Root()
+	}
 	for _, rec := range recs {
-		s.sessions[rec.ID] = &chatSession{
+		wsPath := rec.WorkspacePath
+		fill := wsPath == "" && curWS != ""
+		if fill {
+			wsPath = curWS
+		}
+		sess := &chatSession{
 			id: rec.ID, agentID: rec.AgentID, title: rec.Title,
-			wsPath:    rec.WorkspacePath,
+			wsPath:    wsPath,
 			createdAt: time.UnixMilli(rec.CreatedAt), lastActive: time.UnixMilli(rec.LastActive),
 			messages: append([]StoredMessage(nil), rec.Messages...),
+		}
+		s.sessions[rec.ID] = sess
+		// 迁移结果落盘：下次启动不再重复填充。
+		if fill {
+			if err := s.store.save(s.snapshotLocked(sess)); err != nil {
+				slog.Warn("迁移旧会话工作区失败", "session", rec.ID, "err", err)
+			}
 		}
 	}
 	return nil

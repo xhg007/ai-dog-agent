@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Activity, Check, FolderOpen, MessageSquare, Plus, Settings, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -41,6 +42,7 @@ function timeLabel(ms: number): string {
 }
 
 export default function Sidebar({ threads, activeId, wsPath, workspaces, sideView, onSideView, onSelect, onNew, onDelete, onBrowseWorkspace, onSelectWorkspace, onRemoveWorkspace, onOpenSettings }: Props) {
+  const [wsOpen, setWsOpen] = useState(false)
   // 观测窗口由 Go 侧创建/聚焦；打开失败不应打断主窗口（错误已由 Wails 统一记录）
   const openObservability = () => {
     void ObservabilityService.OpenWindow().catch(() => { /* 忽略 */ })
@@ -60,7 +62,7 @@ export default function Sidebar({ threads, activeId, wsPath, workspaces, sideVie
 
       <div className="side-section">
         <div className="side-label">项目</div>
-        <DropdownMenu>
+        <DropdownMenu open={wsOpen} onOpenChange={setWsOpen}>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="w-full justify-start gap-2 px-3" aria-label={`切换项目目录：${wsPath || '未选择'}`}>
               <FolderOpen className="size-3.5 text-primary" />
@@ -73,7 +75,7 @@ export default function Sidebar({ threads, activeId, wsPath, workspaces, sideVie
             <div className="ws-list">
               {workspaces.map(p => (
                 <div className="ws-item" key={p}>
-                  <button type="button" className="ws-select" title={p} onClick={() => onSelectWorkspace(p)}>
+                  <button type="button" className="ws-select" title={p} onClick={() => { onSelectWorkspace(p); setWsOpen(false) }}>
                     <Check className={`ws-check${p === wsPath ? ' on' : ''}`} />
                     <span className="truncate">{shortPath(p)}</span>
                   </button>
