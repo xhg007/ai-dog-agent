@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Events } from '@wailsio/runtime'
+import { Events, Window } from '@wailsio/runtime'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -310,9 +310,16 @@ function App() {
 
   const browseWorkspace = async () => {
     try {
+      // Wails 的目录对话框在窗口最小化/不可见时会失败（绑定调用返回 422）。
+      // 打开前先恢复并聚焦窗口，避免「选择目录」点击无反应。
+      await Window.UnMinimise().catch(() => {})
+      await Window.Show().catch(() => {})
+      await Window.Focus().catch(() => {})
       const p = await WorkspaceService.BrowseWorkspace()
       if (p) { setWsPath(p); setReviewTick(t => t + 1); refreshWorkspaces() }
-    } catch { /* 用户取消 */ }
+    } catch (e) {
+      console.warn('选择项目目录失败:', e)
+    }
   }
 
   return (
