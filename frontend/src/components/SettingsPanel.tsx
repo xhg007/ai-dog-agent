@@ -1295,25 +1295,23 @@ function SettingsPanel({ activeSessionId, onDirtyChange }: {
         {tab === 'telemetry' && (
           <>
             <h3>OpenTelemetry Tracing</h3>
-            <p className="hint">
+            <p className="hint" style={{ maxWidth: 760 }}>
               启用后，LLM 调用与工具执行会生成 span，并通过 OTLP/HTTP 导出到 collector（FR-5.5）。
               未启用时使用 noop provider，不产生额外开销。修改后需重启应用生效。
             </p>
-            <Label>启用 tracing</Label>
-            <div className="row-actions">
+            <div className="form-grid" style={{ marginTop: 14 }}>
+              <Label>启用 tracing</Label>
               <Switch
                 checked={!!cfg.telemetry?.enabled}
                 onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), enabled: v } })}
               />
-            </div>
-            <Label>OTLP Endpoint</Label>
-            <Input
-              placeholder="localhost:4318"
-              value={cfg.telemetry?.endpoint ?? ''}
-              onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
-            />
-            <Label>明文 HTTP（本地 collector）</Label>
-            <div className="row-actions">
+              <Label>OTLP Endpoint</Label>
+              <Input
+                placeholder="localhost:4318"
+                value={cfg.telemetry?.endpoint ?? ''}
+                onChange={e => patch({ telemetry: { ...(cfg.telemetry ?? {}), endpoint: e.target.value } })}
+              />
+              <Label>明文 HTTP（本地 collector）</Label>
               <Switch
                 checked={cfg.telemetry?.insecure ?? true}
                 onCheckedChange={v => patch({ telemetry: { ...(cfg.telemetry ?? {}), insecure: v } })}
