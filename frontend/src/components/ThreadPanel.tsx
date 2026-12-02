@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChatService } from '../../bindings/ai-dog-agent/internal/agent/index.js'
-import { ConfigService } from '../../bindings/ai-dog-agent/internal/service/index.js'
+import { ConfigService, WorkspaceService } from '../../bindings/ai-dog-agent/internal/service/index.js'
 import ApprovalCard, { PendingApproval } from './ApprovalCard'
 import AgentMessageCard, { AgentMessageData } from './AgentMessageCard'
 import MarkdownBody from './MarkdownBody'
@@ -23,6 +23,67 @@ interface Msg {
   tool?: string
   running?: boolean // 工具调用已开始、结果未回（tool_call 事件已到）
   agentMsg?: AgentMessageData // role='agent' 时的私聊消息
+}
+
+interface PickerPath {
+  path: string
+  isDir: boolean
+}
+
+interface SlashCommand {
+  name: string
+  desc: string
+  kind: 'action' | 'insert'
+  action?: 'new' | 'settings' | 'stop' | 'help'
+  text?: string
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { name: 'help', desc: '显示命令与快捷键帮助', kind: 'action', action: 'help' },
+  { name: 'new', desc: '新建会话', kind: 'action', action: 'new' },
+  { name: 'clear', desc: '清空当前对话（新建会话）', kind: 'action', action: 'new' },
+  { name: 'settings', desc: '打开设置', kind: 'action', action: 'settings' },
+  { name: 'stop', desc: '中断当前运行', kind: 'action', action: 'stop' },
+  { name: 'explore', desc: '分析当前项目结构', kind: 'insert', text: '请分析一下当前项目的结构、依赖、入口与关键模块。' },
+  { name: 'fix', desc: '运行验证并自动修复', kind: 'insert', text: '请运行项目验证；如果失败，用 run_fix_loop 自动修复并重测。' },
+  { name: 'review', desc: '审查工作区未提交变更', kind: 'insert', text: '请审查当前工作区的未提交变更，指出风险和需要修改的地方。' },
+]
+
+const HELP_TEXT = [
+  '可用命令：',
+  '  /help      显示本帮助',
+  '  /new       新建会话',
+  '  /clear     清空当前对话（新建会话）',
+  '  /settings  打开设置',
+  '  /stop      中断当前运行',
+  '  /explore   分析当前项目结构',
+  '  /fix       运行验证并自动修复',
+  '  /review    审查工作区未提交变更',
+  '',
+  '输入 @ 可引用工作区文件或目录；输入 / 可执行命令。',
+].join('\n')
+
+interface TriggerInfo {
+  kind: 'at' | 'slash'
+  start: number
+  query: string
+}
+
+// currentTrigger 判断光标前是否处于 @ / 补全状态（触发符前必须是行首或空白）。
+function currentTrigger(value: string, caret: number): TriggerInfo | null {
+  const before = value.slice(0, caret)
+  const m = before.match(/(^|\s)([@/])([^\s@/]*)$/)
+  if (!m) return null
+  return { kind: m[2] === '@' ? 'at' : 'slash', start: caret - m[3].length - 1, query: m[3] }
+}
+
+interface PickerState {
+  kind: 'at' | 'slash'
+  start: number
+  query: string
+  index: number
+  paths: PickerPath[]
+  commands: SlashCommand[]
 }
 
 interface AgentActivity {
@@ -102,13 +163,15 @@ function MessageCopyButton({ text }: { text: string }) {
   )
 }
 
-export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint, pendingApprovals, onApprovalDone }: {
+export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint, pendingApprovals, onApprovalDone, onNewThread, onOpenSettings }: {
   activeId: string
   activeTitle: string
   wsPath: string
   runningHint: boolean
   pendingApprovals: PendingApproval[]
   onApprovalDone: (id: string) => void
+  onNewThread?: () => void
+  onOpenSettings?: () => void
 }) {
   const [messages, setMessages] = useState<Msg[]>([])
   const [input, setInput] = useState('')
@@ -127,6 +190,81 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
   // 子 Agent 活动（dispatch_* / send_message 期间）：聊天区顶部实时提示
   const [activeAgents, setActiveAgents] = useState<Record<string, AgentActivity>>({})
   const [, setAgentTick] = useState(0)
+  const [picker, setPicker] = useState<PickerState | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const pickerCount = picker ? (picker.kind === 'at' ? picker.paths.length : picker.commands.length) : 0
+
+  // @ 文件/目录补全：防抖查询工作区路径。
+  useEffect(() => {
+    if (!picker || picker.kind !== 'at') return
+    let cancelled = false
+    const q = picker.query
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await WorkspaceService.SearchPaths(q, 50)
+        if (cancelled) return
+        setPicker(p => (p && p.kind === 'at' && p.query === q ? { ...p, paths: (list as PickerPath[] | null) ?? [], index: 0 } : p))
+      } catch {
+        if (!cancelled) setPicker(p => (p && p.kind === 'at' ? { ...p, paths: [] } : p))
+      }
+    }, 120)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [picker?.kind, picker?.query])
+
+  // applyPicker 把选中的路径/命令写回输入框或执行动作。
+  const applyPicker = (item: PickerPath | SlashCommand) => {
+    if (!picker) return
+    const caret = textareaRef.current?.selectionStart ?? input.length
+    const replaceEnd = Math.max(caret, picker.start)
+    if (picker.kind === 'at') {
+      const p = item as PickerPath
+      const insert = '@' + p.path + (p.isDir ? '/' : '') + ' '
+      const next = input.slice(0, picker.start) + insert + input.slice(replaceEnd)
+      setInput(next)
+      setPicker(null)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        const pos = picker.start + insert.length
+        el.focus()
+        el.setSelectionRange(pos, pos)
+      })
+      return
+    }
+    const cmd = item as SlashCommand
+    const base = input.slice(0, picker.start) + input.slice(replaceEnd)
+    setPicker(null)
+    if (cmd.kind === 'insert') {
+      const next = base + (cmd.text ?? '')
+      setInput(next)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(next.length, next.length)
+      })
+      return
+    }
+    setInput(base)
+    switch (cmd.action) {
+      case 'help':
+        setMessages(m => [...m, { role: 'system', content: HELP_TEXT }])
+        break
+      case 'new':
+        onNewThread?.()
+        break
+      case 'settings':
+        onOpenSettings?.()
+        break
+      case 'stop':
+        if (running) cancel()
+        break
+    }
+  }
+
   // 仅当用户停在底部时自动跟随流式输出；向上翻阅时不抢滚动位置
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
@@ -510,16 +648,88 @@ export default function ThreadPanel({ activeId, activeTitle, wsPath, runningHint
       </div>
 
       <div className="composer">
-        <div className="composer-box">
+      {picker && pickerCount > 0 && (
+        <div className="composer-picker" role="listbox" aria-label={picker.kind === 'at' ? '文件与目录' : '命令'}>
+          {picker.kind === 'at'
+            ? picker.paths.map((p, i) => (
+                <button
+                  key={p.path}
+                  type="button"
+                  role="option"
+                  aria-selected={i === picker.index}
+                  className={`composer-picker-item${i === picker.index ? ' is-active' : ''}`}
+                  onMouseDown={e => { e.preventDefault(); applyPicker(p) }}
+                >
+                  {p.isDir ? <Folder className="size-3.5" /> : <FileText className="size-3.5" />}
+                  <span className="picker-name">{p.path}</span>
+                  <span className="picker-hint">{p.isDir ? '目录' : ''}</span>
+                </button>
+              ))
+            : picker.commands.map((c, i) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  role="option"
+                  aria-selected={i === picker.index}
+                  className={`composer-picker-item${i === picker.index ? ' is-active' : ''}`}
+                  onMouseDown={e => { e.preventDefault(); applyPicker(c) }}
+                >
+                  <Terminal className="size-3.5" />
+                  <span className="picker-name">/{c.name}</span>
+                  <span className="picker-hint">{c.desc}</span>
+                </button>
+              ))}
+        </div>
+      )}
+      <div className="composer-box">
           <Textarea
+            ref={textareaRef}
             className="chat-input"
             rows={2}
             value={input}
             placeholder={running ? 'Agent 执行中…' : '输入需求，Enter 发送，Shift+Enter 换行'}
-            onChange={e => setInput(e.target.value)}
+            onChange={e => {
+              const v = e.target.value
+              setInput(v)
+              const caret = e.target.selectionStart ?? v.length
+              const trig = currentTrigger(v, caret)
+              if (!trig) { setPicker(null); return }
+              if (trig.kind === 'slash') {
+                const q = trig.query.toLowerCase()
+                const cmds = SLASH_COMMANDS.filter(c => c.name.startsWith(q))
+                setPicker(cmds.length ? { kind: 'slash', start: trig.start, query: trig.query, index: 0, paths: [], commands: cmds } : null)
+              } else {
+                setPicker({ kind: 'at', start: trig.start, query: trig.query, index: 0, paths: [], commands: [] })
+              }
+            }}
             onCompositionStart={() => { composingRef.current = true }}
             onCompositionEnd={() => { composingRef.current = false }}
             onKeyDown={e => {
+              if (picker && pickerCount > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setPicker(p => p ? { ...p, index: (p.index + 1) % pickerCount } : p)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setPicker(p => p ? { ...p, index: (p.index - 1 + pickerCount) % pickerCount } : p)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  // 输入法合成中的 Enter 用于确认候选词，不能当选择
+                  if (composingRef.current || e.nativeEvent.isComposing) return
+                  e.preventDefault()
+                  const item = picker.kind === 'at' ? picker.paths[picker.index] : picker.commands[picker.index]
+                  if (item) applyPicker(item)
+                  return
+                }
+              }
+              if (picker && e.key === 'Escape') {
+                e.preventDefault()
+                setPicker(null)
+                return
+              }
               if (e.key !== 'Enter' || e.shiftKey) return
               // 输入法合成中的 Enter 用于确认候选词，不能当发送
               if (composingRef.current || e.nativeEvent.isComposing) return

@@ -1,6 +1,9 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"ai-dog-agent/internal/config"
@@ -50,5 +53,55 @@ func TestWorkspaceListLifecycle(t *testing.T) {
 	// 移除不存在的项：幂等
 	if err := svc.RemoveWorkspace("C:\\not-in-list"); err != nil {
 		t.Fatalf("移除不存在项不应报错: %v", err)
+	}
+}
+
+func TestSearchPaths(t *testing.T) {
+	mgr, err := config.NewManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	ws := workspace.New()
+	if err := ws.SetRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "src", "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "dep.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewWorkspaceService(mgr, ws)
+	entries, err := svc.SearchPaths("", 100)
+	if err != nil {
+		t.Fatalf("SearchPaths: %v", err)
+	}
+	foundMain := false
+	for _, e := range entries {
+		if strings.Contains(e.Path, "node_modules") {
+			t.Fatalf("补全不应包含 node_modules: %v", entries)
+		}
+		if e.Path == "src/main.go" && !e.IsDir {
+			foundMain = true
+		}
+	}
+	if !foundMain {
+		t.Fatalf("补全应包含 src/main.go: %v", entries)
+	}
+
+	got, err := svc.SearchPaths("main", 10)
+	if err != nil {
+		t.Fatalf("SearchPaths(main): %v", err)
+	}
+	if len(got) != 1 || got[0].Path != "src/main.go" {
+		t.Fatalf("过滤结果不符: %v", got)
 	}
 }

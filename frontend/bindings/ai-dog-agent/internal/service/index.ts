@@ -17,5 +17,6 @@ export {
 };
 
 export type {
-    ObservationSnapshot
+    ObservationSnapshot,
+    PathEntry
 } from "./models.js";

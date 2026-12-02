@@ -26,3 +26,11 @@ export interface ObservationSnapshot {
      */
     "serverTime": number;
 }
+
+/**
+ * PathEntry @ 补全的文件/目录项（相对 workspace，/ 分隔）。
+ */
+export interface PathEntry {
+    "path": string;
+    "isDir": boolean;
+}

@@ -372,6 +372,8 @@ function App() {
                   wsPath={wsPath}
                   runningHint={threads.find(t => t.id === activeId)?.running ?? false}
                   pendingApprovals={approvalsByThread[activeId] ?? []}
+                  onNewThread={newThread}
+                  onOpenSettings={openSettings}
                   onApprovalDone={id => setApprovalsByThread(m => {
                     const next: Record<string, PendingApproval[]> = {}
                     for (const [sid, list] of Object.entries(m)) {

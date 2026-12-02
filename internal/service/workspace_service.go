@@ -1,6 +1,10 @@
 package service
 
 import (
+	"io/fs"
+	"path/filepath"
+	"strings"
+
 	"ai-dog-agent/internal/config"
 	"ai-dog-agent/internal/indexer/treesitter"
 	"ai-dog-agent/internal/tools"
@@ -122,4 +126,51 @@ func (s *WorkspaceService) GitStatus() (string, error) {
 // GitDiff 返回工作区相对 HEAD 的变更 diff，供审查面板展示。
 func (s *WorkspaceService) GitDiff() (string, error) {
 	return tools.GitDiff(s.ws)
+}
+
+// PathEntry @ 补全的文件/目录项（相对 workspace，/ 分隔）。
+type PathEntry struct {
+	Path  string `json:"path"`
+	IsDir bool   `json:"isDir"`
+}
+
+// pickerSkipDirs 与 tools 的忽略目录保持一致，避免补全列表出现依赖/构建产物。
+var pickerSkipDirs = map[string]bool{
+	".git": true, "node_modules": true, "dist": true, "vendor": true,
+	"__pycache__": true, ".idea": true, ".vscode": true, "bin": true,
+}
+
+// SearchPaths 在工作区内搜索文件/目录（@ 补全用），返回相对路径（/ 分隔）。
+func (s *WorkspaceService) SearchPaths(query string, limit int) ([]PathEntry, error) {
+	if !s.ws.IsSet() {
+		return []PathEntry{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	root := s.ws.Root()
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]PathEntry, 0, limit)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // 权限等错误跳过，不中断补全
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil || rel == "." {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && pickerSkipDirs[d.Name()] {
+			return fs.SkipDir
+		}
+		if q != "" && !strings.Contains(strings.ToLower(rel), q) {
+			return nil
+		}
+		out = append(out, PathEntry{Path: rel, IsDir: d.IsDir()})
+		if len(out) >= limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return out, err
 }

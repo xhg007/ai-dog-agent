@@ -10,6 +10,10 @@
 // @ts-ignore: Unused imports
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 /**
  * BrowseWorkspace 打开系统目录选择对话框并设置为工作区。
  */
@@ -50,6 +54,13 @@ export function ListWorkspaces(): $CancellablePromise<string[] | null> {
  */
 export function RemoveWorkspace(path: string): $CancellablePromise<void> {
     return $Call.ByID(1782658569, path);
+}
+
+/**
+ * SearchPaths 在工作区内搜索文件/目录（@ 补全用），返回相对路径（/ 分隔）。
+ */
+export function SearchPaths(query: string, limit: number): $CancellablePromise<$models.PathEntry[] | null> {
+    return $Call.ByID(3878689020, query, limit);
 }
 
 /**
