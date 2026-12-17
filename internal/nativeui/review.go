@@ -356,7 +356,7 @@ func (a *App) reviewPanel() {
 						return
 					}
 					ui.Text("工作区相对 HEAD 的全部未提交变更").Style(smallMuted)
-					ui.Text(d).Selectable().Style(s.FontSize(12))
+					diffView(d)
 				case 1:
 					ti := r.taskInfo.Get()
 					if ti == nil {
@@ -373,7 +373,7 @@ func (a *App) reviewPanel() {
 						return
 					}
 					ui.Text("最近一次已完成任务相对其开始基线的累计变更").Style(smallMuted)
-					ui.Text(td).Selectable().Style(s.FontSize(12))
+					diffView(td)
 				case 2:
 					r.fileChangesView()
 				}
