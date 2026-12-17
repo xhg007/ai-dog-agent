@@ -213,6 +213,7 @@ func newThreadState(a *App) *threadState {
 		planShowDone: ui.NewSignal(false),
 	}
 	t.md.PreserveLineBreaks = true
+	enableMath(&t.md)
 	return t
 }
 

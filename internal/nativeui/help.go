@@ -113,7 +113,11 @@ var helpMarkdown = strings.Join([]string{
 }, "\n")
 
 // helpMarkdownOptions 帮助页 Markdown 渲染选项。
-var helpMarkdownOptions = markdown.Options{PreserveLineBreaks: true}
+var helpMarkdownOptions = func() markdown.Options {
+	o := markdown.Options{PreserveLineBreaks: true}
+	enableMath(&o)
+	return o
+}()
 
 // helpTab 设置页「帮助」：以 Markdown 文档展示使用说明书。
 func (s *settingsState) helpTab() {
