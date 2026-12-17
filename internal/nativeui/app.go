@@ -187,6 +187,8 @@ func (a *App) Start() {
 		a.quitting = true
 		a.terminal.close()
 	})
+	// 回到窗口时清掉已看过的系统通知。
+	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
 	a.setupTray()
 }
 
@@ -272,6 +274,18 @@ func (a *App) applyEvent(ev eventbus.Event) {
 	case eventbus.EvChatStarted, eventbus.EvChatDone, eventbus.EvChatError, eventbus.EvTaskState:
 		// chat_delta 每个 token 都会来，绝不能在这里刷新会话列表。
 		a.refreshThreads()
+		switch ev.Type {
+		case eventbus.EvChatDone:
+			if d, ok := ev.Data.(eventbus.ChatDoneData); ok {
+				a.notifyTaskFinished(ev.SessionID, true, d.Content)
+			}
+		case eventbus.EvChatError:
+			msg := ""
+			if m, ok := ev.Data.(map[string]string); ok {
+				msg = m["message"]
+			}
+			a.notifyTaskFinished(ev.SessionID, false, msg)
+		}
 	}
 	a.th.applyEvent(ev)
 	a.tk.applyEvent(ev)
