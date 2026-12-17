@@ -155,6 +155,10 @@ type threadState struct {
 	modelQuery      *ui.Signal[string]
 	composerFocused *ui.Signal[bool]
 
+	// 运行中排队消息与折叠状态。
+	queue       *ui.Signal[[]queuedMsg]
+	queueFolded *ui.Signal[bool]
+
 	nextID      int
 	list        *ui.ListElement[*uiMsg, int]
 	inputEl     *ui.TextAreaElement
@@ -195,6 +199,9 @@ func newThreadState(a *App) *threadState {
 		modelPickerOpen: ui.NewSignal(false),
 		modelQuery:      ui.NewSignal(""),
 		composerFocused: ui.NewSignal(false),
+
+		queue:       ui.NewSignalFunc[[]queuedMsg](nil, nil),
+		queueFolded: ui.NewSignal(false),
 	}
 	t.md.PreserveLineBreaks = true
 	return t
@@ -241,6 +248,8 @@ func (t *threadState) load(id string) {
 	t.pendingImages.Set(nil)
 	t.modelPickerOpen.Set(false)
 	t.modelQuery.Set("")
+	t.queue.Set(nil)
+	t.queueFolded.Set(false)
 	if id == "" {
 		return
 	}
@@ -381,12 +390,24 @@ func (t *threadState) follow() {
 func (t *threadState) send() {
 	text := strings.TrimSpace(t.input.Peek())
 	imgs := append([]string(nil), t.pendingImages.Peek()...)
-	if (text == "" && len(imgs) == 0) || t.running.Peek() || t.id == "" {
+	if (text == "" && len(imgs) == 0) || t.id == "" {
 		return
 	}
-	id := t.id
 	t.input.Set("")
 	t.pendingImages.Set(nil)
+	if t.running.Peek() {
+		// 运行中发送：放入队列，待当前回复结束后依次发送。
+		t.queue.Update(func(q []queuedMsg) []queuedMsg {
+			return append(append([]queuedMsg(nil), q...), queuedMsg{text: text, images: imgs})
+		})
+		return
+	}
+	t.submit(text, imgs)
+}
+
+// submit 立即发送一条消息；调用方需保证当前未在运行。
+func (t *threadState) submit(text string, imgs []string) {
+	id := t.id
 	t.usage.Set(usageInfo{})
 	if len(t.msgs.Peek()) == 0 {
 		title := text
@@ -422,6 +443,20 @@ func (t *threadState) send() {
 			})
 		}
 	}()
+}
+
+// flushQueue 在当前未运行且队列非空时发送队首消息。
+func (t *threadState) flushQueue() {
+	if t.running.Peek() || t.id == "" {
+		return
+	}
+	q := t.queue.Peek()
+	if len(q) == 0 {
+		return
+	}
+	item := q[0]
+	t.queue.Set(append([]queuedMsg(nil), q[1:]...))
+	t.submit(item.text, item.images)
 }
 
 // pickImages 打开系统图片选择框，把选中的图片加入待发送附件。
@@ -635,6 +670,7 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 				TotalTokens:      d.TotalTokens,
 			})
 		}
+		t.flushQueue()
 
 	case eventbus.EvChatError:
 		t.streaming.Set(false)
@@ -647,6 +683,7 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 			msg = m["message"]
 		}
 		t.appendMsg(simpleMsg("error", msg))
+		t.flushQueue()
 
 	case eventbus.EvAgentMessage:
 		d, ok := ev.Data.(eventbus.AgentMessageData)
@@ -1503,6 +1540,11 @@ func (t *threadState) composerView() {
 			})
 		})
 
+		// 运行中排队消息（当前回复结束后依次发送）。
+		ui.Show(func() bool { return len(t.queue.Get()) > 0 }, func() {
+			t.queueView()
+		})
+
 		ui.Column().Style(
 			s.Background(s.Palette.Background), s.BorderWidth(1),
 			s.Dynamic(func() s.Attr {
@@ -1531,7 +1573,7 @@ func (t *threadState) composerView() {
 			in := ui.TextArea(t.input)
 			in.Placeholder(func() string {
 				if t.running.Get() {
-					return "Agent 执行中…"
+					return "Agent 执行中…（Enter 将消息排入队列）"
 				}
 				return "输入需求，Enter 发送，Shift+Enter 换行"
 			})
@@ -1552,8 +1594,9 @@ func (t *threadState) composerView() {
 				ui.Button("图片").Tooltip("添加图片附件（可多选）").OnClick(t.pickImages)
 				ui.Spacer()
 				ui.Dynamic(func() {
-					busy := t.running.Get()
 					empty := strings.TrimSpace(t.input.Get()) == "" && len(t.pendingImages.Get()) == 0
+					// 运行中仅输入为空时显示停止按钮；输入了内容则按钮仍是发送（进入排队）。
+					busy := t.running.Get() && empty
 					t.composerSendButton(busy, empty)
 				})
 			})
