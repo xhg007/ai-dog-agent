@@ -84,7 +84,7 @@ type obsEvent struct {
 	SessionID string
 }
 
-// observabilityState 观测台窗口的状态（实时协作 + DuckDB 追踪视图）。
+// observabilityState 观测台窗口的状态（实时协作 + SQLite 追踪视图）。
 type observabilityState struct {
 	app *App
 	ctx atomic.Pointer[ui.Context]
@@ -109,23 +109,28 @@ type observabilityState struct {
 	flushScheduled bool
 	nextEventID    int
 	loaded         bool
+
+	eventAutoScroll *ui.Signal[bool]
+	eventsScroll    ui.Element
+	eventsScrollOK  bool
 }
 
 func newObservabilityState(a *App) *observabilityState {
 	return &observabilityState{
-		app:           a,
-		viewIdx:       ui.NewSignal(0),
-		eventFilter:   ui.NewSignal("全部"),
-		sessions:      ui.NewSignalFunc[[]obsSession](nil, nil),
-		agents:        ui.NewSignalFunc[[]obsAgent](nil, nil),
-		tasks:         ui.NewSignalFunc[[]obsTask](nil, nil),
-		events:        ui.NewSignalFunc[[]obsEvent](nil, nil),
-		lastSynced:    ui.NewSignal(int64(0)),
-		syncError:     ui.NewSignal(""),
-		traces:        ui.NewSignalFunc[[]store.TraceSummary](nil, nil),
-		selectedTrace: ui.NewSignal(""),
-		spans:         ui.NewSignalFunc[[]store.SpanRow](nil, nil),
-		traceErr:      ui.NewSignal(""),
+		app:             a,
+		viewIdx:         ui.NewSignal(0),
+		eventFilter:     ui.NewSignal("全部"),
+		eventAutoScroll: ui.NewSignal(true),
+		sessions:        ui.NewSignalFunc[[]obsSession](nil, nil),
+		agents:          ui.NewSignalFunc[[]obsAgent](nil, nil),
+		tasks:           ui.NewSignalFunc[[]obsTask](nil, nil),
+		events:          ui.NewSignalFunc[[]obsEvent](nil, nil),
+		lastSynced:      ui.NewSignal(int64(0)),
+		syncError:       ui.NewSignal(""),
+		traces:          ui.NewSignalFunc[[]store.TraceSummary](nil, nil),
+		selectedTrace:   ui.NewSignal(""),
+		spans:           ui.NewSignalFunc[[]store.SpanRow](nil, nil),
+		traceErr:        ui.NewSignal(""),
 	}
 }
 
@@ -584,6 +589,20 @@ func (o *observabilityState) flush() {
 	o.agents.Set(agents)
 	o.tasks.Set(tasks)
 	o.events.Set(events)
+	if o.eventAutoScroll.Peek() && len(batch) > 0 {
+		o.post(func() {
+			if o.eventAutoScroll.Peek() {
+				o.scrollEventsEnd()
+			}
+		})
+	}
+}
+
+// scrollEventsEnd 将事件流滚动视图滚到底部（自动滚动开启时）。
+func (o *observabilityState) scrollEventsEnd() {
+	if o.eventsScrollOK && o.eventsScroll.Valid() {
+		o.eventsScroll.ScrollTo(0, 1e9)
+	}
 }
 
 func (o *observabilityState) selectTrace(id string) {
@@ -606,7 +625,7 @@ func (o *observabilityState) selectTrace(id string) {
 }
 
 func (o *observabilityState) loadTraces() {
-	o.traceErr.Set("")
+	// 不在调用处（可能是组件渲染期）同步写信号，错误清空放到回调里。
 	go func() {
 		list, err := o.app.deps.Observability.ListTraces(50)
 		o.post(func() {
@@ -644,12 +663,28 @@ func (o *observabilityState) view() {
 				ui.Column().Style(s.Width(430), s.NoShrink(true), s.Height(s.Fill), obsColCard).Children(func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text("事件流").Style(s.FontWeight(s.Bold), s.Grow(1))
+						ui.Button(func() string {
+							if o.eventAutoScroll.Get() {
+								return "⏸"
+							}
+							return "▶"
+						}).Tooltip("暂停/恢复事件流自动滚动").OnClick(func() {
+							on := !o.eventAutoScroll.Peek()
+							o.eventAutoScroll.Set(on)
+							if on {
+								o.scrollEventsEnd()
+							}
+						})
 						ui.Select(o.eventFilter, []string{"全部", "工具", "私聊", "审批", "任务", "其他"}).Label("事件过滤").Style(s.Width(110))
 					})
 					ui.Box().Style(divider)
-					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					sv := ui.ScrollView()
+					sv.Style(s.Grow(1), s.MinHeight(0))
+					sv.Children(func() {
 						ui.Dynamic(func() { o.eventsView() })
 					})
+					o.eventsScroll = sv
+					o.eventsScrollOK = true
 				})
 			})
 			ui.Box().Style(divider)
@@ -859,7 +894,7 @@ func (o *observabilityState) tracesView() {
 					}
 					traces := o.traces.Get()
 					if len(traces) == 0 {
-						ui.Text("暂无追踪数据。请在设置 → 可观测性中选择「写入 DuckDB」并重启应用。").Style(smallMuted)
+						ui.Text("暂无追踪数据。请在设置 → 可观测性中选择「写入 SQLite」并重启应用。").Style(smallMuted)
 						return
 					}
 					sel := o.selectedTrace.Get()

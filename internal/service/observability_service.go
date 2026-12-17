@@ -20,12 +20,12 @@ import (
 type ObservabilityService struct {
 	chats      *agent.ChatService
 	tasks      *task.Manager
-	spans      *store.DuckDBStore
+	spans      *store.SQLiteStore
 	openWindow func() error // 由原生 UI 层注入：打开或聚焦观测窗口
 }
 
 // NewObservabilityService 创建观测服务；tasks 可为 nil（无统计层时只返回会话与 Agent）。
-func NewObservabilityService(chats *agent.ChatService, tasks *task.Manager, spans *store.DuckDBStore, openWindow func() error) *ObservabilityService {
+func NewObservabilityService(chats *agent.ChatService, tasks *task.Manager, spans *store.SQLiteStore, openWindow func() error) *ObservabilityService {
 	return &ObservabilityService{chats: chats, tasks: tasks, spans: spans, openWindow: openWindow}
 }
 
@@ -72,7 +72,7 @@ func (o *ObservabilityService) Snapshot() (ObservationSnapshot, error) {
 	return snap, nil
 }
 
-// ListTraces 返回最近 limit 个 trace 汇总（DuckDB 追踪视图）。
+// ListTraces 返回最近 limit 个 trace 汇总（SQLite 追踪视图）。
 func (o *ObservabilityService) ListTraces(limit int) ([]store.TraceSummary, error) {
 	if o.spans == nil {
 		return []store.TraceSummary{}, nil

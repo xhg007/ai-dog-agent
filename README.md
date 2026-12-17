@@ -26,22 +26,17 @@
 - **审查面板**：展示工作区相对 HEAD 的 diff，或最近一次已完成任务相对其开始基线的累计 diff；支持复制与导出 .diff。
 - **自动修复循环**：`run_fix_loop` 在程序内执行「验证 → fixer 子 Agent 修复 → 重测」，默认最多 3 轮；返回每轮摘要与未解决清单。
 - **多工作区**：项目下拉保存最近使用的多个工作区；每个线程绑定创建时的项目，切换线程自动切换工作区（同一时刻仍只操作一个项目）。
-- **可观测性**：设置页「可观测性」可选三种输出——关闭 / 写入本地 DuckDB（spans 表）/ 导出 OTLP/HTTP；LLM 调用与工具执行自动生成 span（重启生效）。观测台「追踪」视图可查看最近 trace 与 span 层级。
+- **可观测性**：设置页「可观测性」可选三种输出——关闭 / 写入本地 SQLite（spans 表）/ 导出 OTLP/HTTP；LLM 调用与工具执行自动生成 span（重启生效）。观测台「追踪」视图可查看最近 trace 与 span 层级。
 - **Markdown**：助手回复支持 GFM 表格、代码块、列表（remark-gfm）。
 
 ## 开发
 
-DuckDB 使用**动态库模式**（`-tags=duckdb_use_lib`），以便加载 vss 等扩展；
-静态预构建库下 `INSTALL vss` 会原生崩溃。
-
-`libs/` 目录（不入仓，可从发布包或 `go-duckdb-demo/libs` 复制）：
-
-- `libs/duckdb-shared-libs-windows-amd64/`：`duckdb.dll` / `duckdb.lib` / `duckdb.h`
-- `libs/duckdb-shared-libs-linux-amd64/`：`libduckdb.so` + 头文件
-- `libs/duckdb-shared-libs-osx-amd64/`：`libduckdb.dylib` + 头文件
+数据持久化使用本地 **SQLite**（`modernc.org/sqlite` 纯 Go 驱动，统计库位于
+`%AppData%/ai-dog-agent/stats.db`），不再依赖 DuckDB 动态库或 `-tags=duckdb_use_lib`。
+代码索引的 tree-sitter 绑定仍需要 cgo，构建与测试需 `CGO_ENABLED=1`（Windows 需 MinGW gcc）。
 
 界面是 **MyGo 原生 UI**（`internal/nativeui`，纯 Go 在 GPU 上绘制，不加载 HTML/JS/WebView）：
-主窗口 + 独立的观测台窗口；配置见 `mygo.json`，图标为 `resources/icon.png`；
+主窗口（会话 / 集成终端 / 设置）+ 独立的观测台窗口；配置见 `mygo.json`，图标为 `resources/icon.png`；
 MyGo CLI 以 Go tool 方式固定在 `go.mod`（`go tool mygo`），无需 Node/Bun 前端工具链。
 
 开发与构建：
@@ -56,9 +51,7 @@ MyGo CLI 以 Go tool 方式固定在 `go.mod`（`go tool mygo`），无需 Node/
 ./build.sh           # Linux/macOS 构建
 ```
 
-构建脚本会设置 `CGO_ENABLED=1`、`CGO_CFLAGS` / `CGO_LDFLAGS`、`GOFLAGS=-tags=duckdb_use_lib`，
-并把 DuckDB 共享库复制到 `resources/<platform-arch>/`（MyGo 会把平台资源放到可执行文件同目录；
-Windows 下加载器要求 `duckdb.dll` 与 exe 同目录）。`mygo build` 输出到 `build/<os>-<arch>/`。
+构建脚本会设置 `CGO_ENABLED=1`；`mygo build` 输出到 `build/<os>-<arch>/`。
 
 更换应用图标（需 ImageMagick）：
 
@@ -68,14 +61,13 @@ Windows 下加载器要求 `duckdb.dll` 与 exe 同目录）。`mygo build` 输�
 
 脚本会把 SVG 渲染为 `resources/icon.png`（1024×1024），MyGo 构建时据此生成各平台图标。
 
-运行 Go 命令同样要带 `duckdb_use_lib` 标签（已配置 `GOFLAGS` 时可直接运行）；
-否则显式加标签，并设置与构建相同的 CGO 环境：
+运行 Go 测试需启用 cgo（tree-sitter）：
 
 ```bash
-go test -tags duckdb_use_lib ./internal/...
+CGO_ENABLED=1 go test ./internal/...
 ```
 
-新增依赖后可运行 `go mod tidy`；它会按模块图保留 `go.duckdb.org/libduckdb/*`（正常现象，`-tags=duckdb_use_lib` 下不参与编译），但不要运行 `go mod vendor`。
+新增依赖后可运行 `go mod tidy`；不要运行 `go mod vendor`。
 
 ## 里程碑
 
@@ -86,5 +78,5 @@ go test -tags duckdb_use_lib ./internal/...
 | M2 只读工具 + 项目理解（workspace 隔离 / explorer 子 Agent / go-ast 索引） | 完成 |
 | M3 写操作 + 审批（write/edit + 审批卡片 + 备份回滚 API） | 完成 |
 | M4 执行与修复（run_shell + go_test/vet/build + 白名单 + 回滚 UI） | 完成 |
-| M5 生产化（DuckDB 持久化 + 任务面板 + 断点恢复 + Token 统计 + 模型故障切换） | 完成（OTLP tracing 延后，统计走 DuckDB） |
+| M5 生产化（DuckDB 持久化 + 任务面板 + 断点恢复 + Token 统计 + 模型故障切换） | 完成（OTLP tracing 延后，统计存储已由 DuckDB 迁移到 SQLite） |
 | M6 多 Agent 运行时（阶段 A–F：身份/模型路由/配置分层/Runtime 上限/work agent/动态分派/任务状态机/agent 私聊/agent-smith/上下文压缩/项目配置信任/可靠性收口） | 完成 |

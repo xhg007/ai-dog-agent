@@ -95,10 +95,10 @@ func TestRecoverTaskIntegration(t *testing.T) {
 	}
 }
 
-// newRecoveryTestService 构造带 DuckDB 任务层的 ChatService（不触发模型调用）。
+// newRecoveryTestService 构造带 SQLite 任务层的 ChatService（不触发模型调用）。
 func newRecoveryTestService(t *testing.T) *ChatService {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "rec.duckdb"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "rec.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

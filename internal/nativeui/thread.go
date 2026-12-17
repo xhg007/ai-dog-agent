@@ -38,6 +38,7 @@ type agentActivity struct {
 	Key   string
 	Name  string
 	State string
+	Since int64 // 开始时间（Unix 毫秒），用于显示耗时
 }
 
 type slashCommand struct {
@@ -110,6 +111,11 @@ type threadState struct {
 	md          markdown.Options
 	pickerStart int
 	pickerQuery string
+
+	atBottom     *ui.Signal[bool]
+	bottomGen    int
+	agentTick    *ui.Signal[int64]
+	agentTicking bool
 }
 
 func newThreadState(a *App) *threadState {
@@ -132,6 +138,8 @@ func newThreadState(a *App) *threadState {
 		picker:       ui.NewSignalFunc[[]pickerItem](nil, nil),
 		pickerKind:   ui.NewSignal(""),
 		pickerIndex:  ui.NewSignal(0),
+		atBottom:     ui.NewSignal(true),
+		agentTick:    ui.NewSignal(time.Now().UnixMilli()),
 	}
 	t.md.PreserveLineBreaks = true
 	return t
@@ -173,6 +181,7 @@ func (t *threadState) load(id string) {
 	t.awaiting.Set(false)
 	t.streaming.Set(false)
 	t.activeAgents.Set(nil)
+	t.atBottom.Set(true)
 	t.clearPicker()
 	if id == "" {
 		return
@@ -239,8 +248,60 @@ func (t *threadState) scrollEnd() {
 		n := len(t.msgs.Peek())
 		if n > 0 {
 			t.list.ScrollTo(n-1, s.End)
+			t.atBottom.Set(true)
 		}
 	}
+}
+
+// startBottomWatcher 定时检查列表是否在底部，驱动「回到底部」按钮显示。
+func (t *threadState) startBottomWatcher() {
+	c := t.app.ctx.Load()
+	if c == nil {
+		return
+	}
+	t.bottomGen++
+	gen := t.bottomGen
+	var tick func()
+	tick = func() {
+		c.After(300*time.Millisecond, func() {
+			if gen != t.bottomGen {
+				return
+			}
+			if t.list == nil || !t.list.Valid() {
+				return
+			}
+			atEnd := t.list.AtEnd()
+			if t.atBottom.Peek() != atEnd {
+				t.atBottom.Set(atEnd)
+			}
+			tick()
+		})
+	}
+	tick()
+}
+
+// startAgentTicker 有子 Agent 活动时每秒刷新耗时显示。
+func (t *threadState) startAgentTicker() {
+	if t.agentTicking {
+		return
+	}
+	c := t.app.ctx.Load()
+	if c == nil {
+		return
+	}
+	t.agentTicking = true
+	var tick func()
+	tick = func() {
+		c.After(time.Second, func() {
+			if len(t.activeAgents.Peek()) == 0 {
+				t.agentTicking = false
+				return
+			}
+			t.agentTick.Set(time.Now().UnixMilli())
+			tick()
+		})
+	}
+	tick()
 }
 
 // follow 用户停在底部时跟随新内容滚动。
@@ -548,9 +609,10 @@ func (t *threadState) setActiveAgent(key, name, state string) {
 		next = append(next, a)
 	}
 	if !found {
-		next = append(next, agentActivity{Key: key, Name: name, State: state})
+		next = append(next, agentActivity{Key: key, Name: name, State: state, Since: time.Now().UnixMilli()})
 	}
 	t.activeAgents.Set(next)
+	t.startAgentTicker()
 }
 
 func (t *threadState) removeActiveAgent(key string) {
@@ -793,40 +855,44 @@ func (t *threadState) onTextKey(k ui.TextKey) bool {
 
 func (a *App) threadPage() {
 	t := a.th
-	ui.Row().Style(fillRow).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			t.headerView()
-			ui.Box().Style(divider)
-			ui.Show(func() bool { return len(t.activeAgents.Get()) > 0 }, func() {
-				t.agentActivityView()
-			})
-			ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-				ui.Show(func() bool {
-					return len(t.msgs.Get()) == 0 && len(a.approvals.Get()) == 0 && !t.awaiting.Get()
-				}, func() {
-					t.emptyView()
-				}, func() {
-					t.list = ui.List(t.msgs, func(m *uiMsg) int { return m.id }, func(m *uiMsg, _ ui.ListRow) {
-						t.messageRow(m)
-					}).RowStyle(s.Padding(6, 16)).Style(s.Grow(1), s.MinHeight(0))
-					// 历史消息载入后滚动到底部（与原界面一致）。
-					t.app.post(func() { t.scrollEnd() })
-				})
-				ui.Show(t.awaiting, func() { t.thinkingRow() })
-				ui.Dynamic(func() {
-					active := a.activeID.Get()
-					for _, p := range a.approvals.Get() {
-						if p.SessionID != active {
-							continue
-						}
-						t.approvalCard(p)
-					}
-				})
-			})
-			ui.Box().Style(divider)
-			t.composerView()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+		t.headerView()
+		ui.Box().Style(divider)
+		ui.Show(func() bool { return len(t.activeAgents.Get()) > 0 }, func() {
+			t.agentActivityView()
 		})
-		ui.Show(a.reviewOpen, func() { a.reviewPanel() })
+		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Show(func() bool {
+				return len(t.msgs.Get()) == 0 && len(a.approvals.Get()) == 0 && !t.awaiting.Get()
+			}, func() {
+				t.emptyView()
+			}, func() {
+				t.list = ui.List(t.msgs, func(m *uiMsg) int { return m.id }, func(m *uiMsg, _ ui.ListRow) {
+					t.messageRow(m)
+				}).RowStyle(s.Padding(6, 16)).Style(s.Grow(1), s.MinHeight(0))
+				// 历史消息载入后滚动到底部（与原界面一致）。
+				t.app.post(func() { t.scrollEnd() })
+				t.startBottomWatcher()
+			})
+			// 用户向上翻阅时显示「回到底部」按钮。
+			ui.Show(func() bool { return !t.atBottom.Get() && len(t.msgs.Get()) > 0 }, func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Padding(2, 16)).Children(func() {
+					ui.Button("↓ 回到底部").OnClick(func() { t.scrollEnd() })
+				})
+			})
+			ui.Show(t.awaiting, func() { t.thinkingRow() })
+			ui.Dynamic(func() {
+				active := a.activeID.Get()
+				for _, p := range a.approvals.Get() {
+					if p.SessionID != active {
+						continue
+					}
+					t.approvalCard(p)
+				}
+			})
+		})
+		ui.Box().Style(divider)
+		t.composerView()
 	})
 }
 
@@ -834,6 +900,7 @@ func (t *threadState) headerView() {
 	a := t.app
 	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
 		ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
+		ui.Button("终端").Tooltip("打开集成终端").OnClick(a.openTerminal)
 		ui.Text(func() string {
 			id := a.activeID.Get()
 			for _, th := range a.threads.Get() {
@@ -899,7 +966,15 @@ func (t *threadState) agentActivityView() {
 		}
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Padding(4, 16)).Children(func() {
 			for _, ag := range items {
-				ui.Text(fmt.Sprintf("● %s · %s", ag.Name, ag.State)).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
+				ag := ag
+				ui.Text(func() string {
+					t.agentTick.Get()
+					secs := (time.Now().UnixMilli() - ag.Since) / 1000
+					if secs < 1 {
+						secs = 1
+					}
+					return fmt.Sprintf("● %s · %s %ds", ag.Name, ag.State, secs)
+				}).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
 			}
 		})
 	})

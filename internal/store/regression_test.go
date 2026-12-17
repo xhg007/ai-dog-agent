@@ -12,7 +12,7 @@ import (
 func TestOpenMemoryStore(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {
-		t.Fatalf("打开内存 DuckDB 失败: %v", err)
+		t.Fatalf("打开内存 SQLite 失败: %v", err)
 	}
 	defer st.Close()
 
@@ -28,7 +28,7 @@ func TestOpenMemoryStore(t *testing.T) {
 // 主文件损坏时应备份为 .corrupt 并重建空库，而不是让应用启动失败。
 func TestOpenRecoversFromCorruptFile(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "stats.duckdb")
+	path := filepath.Join(dir, "stats.db")
 	if err := os.WriteFile(path, []byte("definitely not a duckdb file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestOpenRecoversFromCorruptFile(t *testing.T) {
 // WAL 损坏时优先只丢 WAL：主文件中已 checkpoint 的数据仍在。
 func TestOpenRecoversByDroppingCorruptWAL(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "stats.duckdb")
+	path := filepath.Join(dir, "stats.db")
 
 	st, err := Open(path)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestOpenRecoversByDroppingCorruptWAL(t *testing.T) {
 	}
 
 	// 模拟 checkpoint 后 WAL 损坏
-	if err := os.WriteFile(path+".wal", []byte("garbage wal"), 0o644); err != nil {
+	if err := os.WriteFile(path+"-wal", []byte("garbage wal"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

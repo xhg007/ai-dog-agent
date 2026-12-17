@@ -1,5 +1,5 @@
 // Package store 持久层：任务、任务事件、Token 用量、工具检查点（M5 FR-5.2/5.3/5.4）。
-// 实现基于 DuckDB（单文件分析型库，聚合报表用 SQL 完成）。
+// 实现基于 SQLite（单文件分析型库，聚合报表用 SQL 完成）。
 package store
 
 import "time"
@@ -107,7 +107,7 @@ type DailyUsageRow struct {
 	CostTotal    float64 `json:"costTotal"`
 }
 
-// Store 持久层接口（DuckDB 实现；写入建议经 AsyncWriter 异步化）。
+// Store 持久层接口（SQLite 实现；写入建议经 AsyncWriter 异步化）。
 type Store interface {
 	CreateTask(t Task) error
 	UpdateTaskStatus(id, status, errMsg string) error

@@ -222,7 +222,7 @@ func (a *App) settingsPage() {
 			ui.Spacer()
 			ui.Button("← 返回对话").OnClick(a.requestCloseSettings)
 		})
-		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量").Label("设置分区")
+		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量", "外观").Label("设置分区")
 		// 切换分区或重新打开设置页时重建滚动视图，回到顶部。
 		ui.DynamicOn(func() string {
 			return fmt.Sprintf("%d:%d", s.tab.Get(), s.scrollReset.Get())
@@ -246,6 +246,8 @@ func (a *App) settingsPage() {
 						s.telemetryTab()
 					case 6:
 						s.usageTab()
+					case 7:
+						s.appearanceTab()
 					}
 					if e := s.errorMsg.Get(); e != "" {
 						ui.Text("保存失败："+e).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
@@ -253,7 +255,10 @@ func (a *App) settingsPage() {
 				})
 			})
 		})
-		ui.Show(func() bool { return s.tab.Get() != 6 }, func() {
+		ui.Show(func() bool {
+			t := s.tab.Get()
+			return t != 6 && t != 7
+		}, func() {
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text(func() string {
 					if a.settingsDirty.Get() {
@@ -1468,6 +1473,9 @@ func (s *settingsState) addWhitelistEntry() {
 
 func telemetryModeOf(tc config.TelemetryConfig) string {
 	if tc.Mode != "" {
+		if tc.Mode == "duckdb" { // 旧配置值兼容
+			return "sqlite"
+		}
 		return tc.Mode
 	}
 	if tc.Enabled {
@@ -1480,13 +1488,13 @@ func (s *settingsState) telemetryTab() {
 	mode := telemetryModeOf(s.cfg.Telemetry)
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Text("可观测性").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("LLM 调用与工具执行会生成 span。可写入本地 DuckDB（spans 表）留存，或通过 OTLP/HTTP 导出到 collector；也可以关闭。修改后需重启应用生效。").Style(smallMuted)
+		ui.Text("LLM 调用与工具执行会生成 span。可写入本地 SQLite（spans 表）留存，或通过 OTLP/HTTP 导出到 collector；也可以关闭。修改后需重启应用生效。").Style(smallMuted)
 		formRow("输出方式", func() {
-			labels := []string{"关闭", "写入 DuckDB（本地）", "导出到 OTLP/HTTP"}
+			labels := []string{"关闭", "写入 SQLite（本地）", "导出到 OTLP/HTTP"}
 			cur := "关闭"
 			switch mode {
-			case "duckdb":
-				cur = "写入 DuckDB（本地）"
+			case "sqlite":
+				cur = "写入 SQLite（本地）"
 			case "otlp":
 				cur = "导出到 OTLP/HTTP"
 			}
@@ -1497,8 +1505,8 @@ func (s *settingsState) telemetryTab() {
 			sel.OnChange(func() {
 				l := sig.Peek()
 				switch l {
-				case "写入 DuckDB（本地）":
-					s.cfg.Telemetry.Mode = "duckdb"
+				case "写入 SQLite（本地）":
+					s.cfg.Telemetry.Mode = "sqlite"
 					s.cfg.Telemetry.Enabled = true
 				case "导出到 OTLP/HTTP":
 					s.cfg.Telemetry.Mode = "otlp"
@@ -1519,6 +1527,69 @@ func (s *settingsState) telemetryTab() {
 				s.boolField(s.cfg.Telemetry.Insecure, func(v bool) { s.cfg.Telemetry.Insecure = v })
 			})
 		}
+	})
+}
+
+// ---- 外观 ----
+
+func (s *settingsState) appearanceTab() {
+	a := s.app
+	ui.Column().Style(sty.Gap(8)).Children(func() {
+		ui.Text("外观").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
+		ui.Text("主题切换立即生效并保存到界面偏好；窗口材质需要桌面环境支持（Windows 11 Mica/Acrylic、macOS 材质、Linux 无），部分平台上从「关闭」切换到材质需重启应用生效。").Style(smallMuted)
+		formRow("主题", func() {
+			labels := []string{"深色", "浅色", "跟随系统"}
+			values := []string{"dark", "light", "system"}
+			cur := "深色"
+			curMode := a.theme.Peek()
+			for i, v := range values {
+				if v == curMode {
+					cur = labels[i]
+				}
+			}
+			sig := ui.NewSignal(cur)
+			sel := ui.Select(sig, labels)
+			sel.Label("主题")
+			sel.Style(sty.Grow(1), sty.MaxWidth(240))
+			sel.OnChange(func() {
+				label := sig.Peek()
+				for i, l := range labels {
+					if l == label {
+						a.theme.Set(values[i])
+					}
+				}
+				a.applyAppearance()
+				a.scheduleSavePrefs()
+				s.bump()
+			})
+		})
+		formRow("窗口材质", func() {
+			labels := []string{"关闭", "Mica（云母）", "亚克力（Acrylic）", "侧栏玻璃（Sidebar）", "Liquid Glass"}
+			values := []string{"", "mica", "acrylic", "sidebar", "glass"}
+			cur := "关闭"
+			curVib := a.vibrancy.Peek()
+			for i, v := range values {
+				if v == curVib {
+					cur = labels[i]
+				}
+			}
+			sig := ui.NewSignal(cur)
+			sel := ui.Select(sig, labels)
+			sel.Label("窗口材质")
+			sel.Style(sty.Grow(1), sty.MaxWidth(280))
+			sel.OnChange(func() {
+				label := sig.Peek()
+				for i, l := range labels {
+					if l == label {
+						a.vibrancy.Set(values[i])
+					}
+				}
+				a.applyAppearance()
+				a.scheduleSavePrefs()
+				s.bump()
+			})
+		})
+		ui.Text("当前界面为原生 GPU 绘制，窗口材质启用时主内容区背景变透明以透出系统模糊材质；未启用时使用主题背景色。").Style(smallMuted)
 	})
 }
 

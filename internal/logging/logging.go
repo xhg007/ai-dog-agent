@@ -18,7 +18,8 @@ func Setup(logDir string) error {
 	if err != nil {
 		return fmt.Errorf("打开日志文件失败: %w", err)
 	}
-	handler := slog.NewTextHandler(io.MultiWriter(os.Stdout, f), &slog.HandlerOptions{
+	// 文件放在前面：GUI 进程（无控制台）stdout 不可写时不影响日志落盘。
+	handler := slog.NewTextHandler(io.MultiWriter(f, os.Stdout), &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})
 	slog.SetDefault(slog.New(handler))

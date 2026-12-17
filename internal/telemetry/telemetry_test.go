@@ -24,8 +24,9 @@ func TestNormalizeMode(t *testing.T) {
 		want Mode
 	}{
 		{Config{}, ModeOff},
-		{Config{Enabled: true}, ModeOTLP},          // 旧配置兼容
-		{Config{Mode: "duckdb"}, ModeDuckDB},
+		{Config{Enabled: true}, ModeOTLP}, // 旧配置兼容
+		{Config{Mode: "sqlite"}, ModeSQLite},
+		{Config{Mode: "duckdb"}, ModeSQLite}, // 旧配置值兼容
 		{Config{Mode: "otlp"}, ModeOTLP},
 		{Config{Mode: "off", Enabled: true}, ModeOff},
 		{Config{Mode: "bogus"}, ModeOff},
@@ -37,9 +38,9 @@ func TestNormalizeMode(t *testing.T) {
 	}
 }
 
-func TestSetupDuckDBRequiresSink(t *testing.T) {
-	if _, err := Setup(context.Background(), Config{Mode: "duckdb"}, nil); err == nil {
-		t.Fatal("duckdb 模式缺少 sink 应报错")
+func TestSetupSQLiteRequiresSink(t *testing.T) {
+	if _, err := Setup(context.Background(), Config{Mode: "sqlite"}, nil); err == nil {
+		t.Fatal("sqlite 模式缺少 sink 应报错")
 	}
 }
 

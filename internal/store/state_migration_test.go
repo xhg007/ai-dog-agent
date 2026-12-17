@@ -8,7 +8,7 @@ import (
 
 // TestInterruptedStatusMigratedToCancelled 旧库 interrupted 在重新打开时迁移为 cancelled。
 func TestInterruptedStatusMigratedToCancelled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "migrate.duckdb")
+	path := filepath.Join(t.TempDir(), "migrate.db")
 	s1, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

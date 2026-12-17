@@ -59,11 +59,11 @@ func run() error {
 	backupRoot := filepath.Join(cfgDir, "backups")
 	sessionDir := filepath.Join(cfgDir, "sessions")
 
-	// 统计持久层：DuckDB 单文件 + 异步写入器。
+	// 统计持久层：SQLite 单文件 + 异步写入器。
 	// 打开失败（文件损坏/被占用）不应阻止应用启动：降级为内存库，
 	// 本次运行仍能记录与展示用量，只是重启后历史统计丢失。
 	// 损坏文件原样保留，便于人工排查或删除。
-	statDB, err := store.Open(filepath.Join(cfgDir, "stats.duckdb"))
+	statDB, err := store.Open(filepath.Join(cfgDir, "stats.db"))
 	if err != nil {
 		slog.Warn("统计数据库不可用，已降级为内存库（本次统计不会持久化）", "err", err)
 		statDB, err = store.Open(":memory:")
@@ -75,12 +75,12 @@ func run() error {
 	writer := store.NewAsyncWriter(statDB, 512)
 	defer writer.Close()
 
-	// 可观测性（FR-5.5）：关闭 / 写入 DuckDB / 导出 OTLP/HTTP。
+	// 可观测性（FR-5.5）：关闭 / 写入 SQLite / 导出 OTLP/HTTP。
 	tcfg := cfgMgr.Get().Telemetry
 	shutdownTracing, terr := telemetry.Setup(context.Background(), telemetry.Config{
 		Mode: tcfg.Mode, Enabled: tcfg.Enabled,
 		Endpoint: tcfg.Endpoint, Insecure: tcfg.Insecure, Service: "ai-dog-agent",
-	}, duckSpanSink{db: statDB})
+	}, sqliteSpanSink{db: statDB})
 	if terr != nil {
 		slog.Warn("初始化 tracing 失败（继续运行）", "err", terr)
 	}
@@ -118,7 +118,6 @@ func run() error {
 	})
 	openObs = appUI.OpenObservabilityWindow
 
-	mygo.Theme.SetSource(mygo.ThemeDark)
 	mygo.App.WhenReady(func() {
 		appUI.Start()
 	})
@@ -126,10 +125,10 @@ func run() error {
 	return mygo.App.Run()
 }
 
-// duckSpanSink 把 telemetry.SpanData 写入 DuckDB spans 表。
-type duckSpanSink struct{ db *store.DuckDBStore }
+// sqliteSpanSink 把 telemetry.SpanData 写入 SQLite spans 表。
+type sqliteSpanSink struct{ db *store.SQLiteStore }
 
-func (s duckSpanSink) AppendSpans(_ context.Context, spans []telemetry.SpanData) error {
+func (s sqliteSpanSink) AppendSpans(_ context.Context, spans []telemetry.SpanData) error {
 	recs := make([]store.SpanRecord, 0, len(spans))
 	for _, sp := range spans {
 		attrs, _ := json.Marshal(sp.Attributes)

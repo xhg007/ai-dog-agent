@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func openTestStore(t *testing.T) *DuckDBStore {
+func openTestStore(t *testing.T) *SQLiteStore {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "test.duckdb"))
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("Open 失败: %v", err)
 	}
@@ -171,7 +171,8 @@ func TestTaskJSONFinishedAt(t *testing.T) {
 		t.Fatalf("终态任务应输出有效 finishedAt: %s", b)
 	}
 }
-// TestConcurrentReadWrite 并发读写同一 DuckDB 文件不报错（连接池 + DuckDB 自身并发控制）。
+
+// TestConcurrentReadWrite 并发读写同一 SQLite 文件不报错（连接池 + SQLite 自身并发控制）。
 func TestConcurrentReadWrite(t *testing.T) {
 	s := openTestStore(t)
 	if err := s.CreateTask(Task{ID: "base", SessionID: "s", Title: "t", Status: StatusRunning}); err != nil {

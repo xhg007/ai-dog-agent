@@ -1,5 +1,5 @@
 // Package telemetry 应用级 OpenTelemetry tracing（FR-5.5）：
-// 支持三种输出方式——关闭 / 写入 DuckDB（本地留存）/ 导出 OTLP/HTTP。
+// 支持三种输出方式——关闭 / 写入 SQLite（本地留存）/ 导出 OTLP/HTTP。
 package telemetry
 
 import (
@@ -21,7 +21,7 @@ type Mode string
 
 const (
 	ModeOff    Mode = "off"    // 关闭（noop，零开销）
-	ModeDuckDB Mode = "duckdb" // 写入本地 DuckDB spans 表
+	ModeSQLite Mode = "sqlite" // 写入本地 SQLite spans 表
 	ModeOTLP   Mode = "otlp"   // 导出到 OTLP/HTTP collector
 )
 
@@ -39,14 +39,14 @@ type SpanData struct {
 	EndTime      time.Time
 }
 
-// Sink 本地 span 写入目标（DuckDB 实现）。
+// Sink 本地 span 写入目标（SQLite 实现）。
 type Sink interface {
 	AppendSpans(ctx context.Context, spans []SpanData) error
 }
 
 // Config tracing 配置（由 config.TelemetryConfig 映射）。
 type Config struct {
-	Mode     string // off | duckdb | otlp
+	Mode     string // off | sqlite | otlp
 	Enabled  bool   // 兼容旧配置：mode 为空时 true 视为 otlp
 	Endpoint string // OTLP/HTTP 端点；默认 localhost:4318
 	Insecure bool   // 明文 HTTP（本地 collector）
@@ -56,8 +56,8 @@ type Config struct {
 // NormalizeMode 归一化输出方式（未知值回退 off）。
 func NormalizeMode(cfg Config) Mode {
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
-	case "duckdb":
-		return ModeDuckDB
+	case "sqlite", "duckdb": // duckdb 为旧配置值，兼容映射到 SQLite
+		return ModeSQLite
 	case "otlp":
 		return ModeOTLP
 	case "off":
@@ -91,16 +91,16 @@ func Setup(ctx context.Context, cfg Config, sink Sink) (func(context.Context) er
 	}
 
 	switch mode {
-	case ModeDuckDB:
+	case ModeSQLite:
 		if sink == nil {
-			return noop, fmt.Errorf("telemetry duckdb 模式缺少 SpanSink")
+			return noop, fmt.Errorf("telemetry sqlite 模式缺少 SpanSink")
 		}
 		tp := sdktrace.NewTracerProvider(
-			sdktrace.WithBatcher(&duckdbExporter{sink: sink}),
+			sdktrace.WithBatcher(&sqliteExporter{sink: sink}),
 			sdktrace.WithResource(res),
 		)
 		otel.SetTracerProvider(tp)
-		slog.Info("已启用 tracing（写入 DuckDB）")
+		slog.Info("已启用 tracing（写入 SQLite）")
 		return tp.Shutdown, nil
 
 	case ModeOTLP:
@@ -124,12 +124,12 @@ func Setup(ctx context.Context, cfg Config, sink Sink) (func(context.Context) er
 	return noop, nil
 }
 
-// duckdbExporter 把 OTel span 转成 SpanData 写入本地 sink。
-type duckdbExporter struct {
+// sqliteExporter 把 OTel span 转成 SpanData 写入本地 sink。
+type sqliteExporter struct {
 	sink Sink
 }
 
-func (e *duckdbExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+func (e *sqliteExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
 	if len(spans) == 0 {
 		return nil
 	}
@@ -163,7 +163,7 @@ func (e *duckdbExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadO
 	return e.sink.AppendSpans(ctx, data)
 }
 
-func (e *duckdbExporter) Shutdown(context.Context) error { return nil }
+func (e *sqliteExporter) Shutdown(context.Context) error { return nil }
 
 // normalizeEndpoint 兼容 host:port 与 http(s):// URL；http:// 自动视为 insecure。
 func normalizeEndpoint(endpoint string, insecure bool) (string, bool) {

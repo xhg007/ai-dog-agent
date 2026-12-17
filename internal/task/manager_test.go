@@ -9,9 +9,9 @@ import (
 	"ai-dog-agent/internal/store"
 )
 
-func newTestManager(t *testing.T) (*Manager, *store.DuckDBStore, <-chan eventbus.Event, func()) {
+func newTestManager(t *testing.T) (*Manager, *store.SQLiteStore, <-chan eventbus.Event, func()) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.duckdb"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

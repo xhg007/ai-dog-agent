@@ -70,6 +70,16 @@ type App struct {
 	collapsedProjects map[string]bool
 	searchEl          *ui.TextInputElement
 
+	sidebarWidth *ui.Signal[float32]
+	reviewWidth  *ui.Signal[float32]
+	theme        *ui.Signal[string] // dark | light | system
+	vibrancy     *ui.Signal[string] // "" | mica | acrylic | sidebar | glass
+	mainWin      *mygo.Window
+
+	prefsMu      sync.Mutex
+	prefsPending uiPrefs
+	prefsTimer   *time.Timer
+
 	// 对话框状态
 	deleteOpen   *ui.Signal[bool]
 	deleteID     string
@@ -81,10 +91,11 @@ type App struct {
 	trustError   *ui.Signal[string]
 
 	// 页面子状态
-	th *threadState
-	st *settingsState
-	tk *tasksState
-	rv *reviewState
+	th       *threadState
+	st       *settingsState
+	tk       *tasksState
+	rv       *reviewState
+	terminal *terminalState
 
 	obsMu sync.Mutex
 	obs   *observabilityState
@@ -92,6 +103,15 @@ type App struct {
 
 // New 创建原生 UI 应用层。
 func New(deps Deps) *App {
+	prefs := loadUIPrefs()
+	sidebarOpen := true
+	if prefs.SidebarOpen != nil {
+		sidebarOpen = *prefs.SidebarOpen
+	}
+	reviewOpen := false
+	if prefs.ReviewOpen != nil {
+		reviewOpen = *prefs.ReviewOpen
+	}
 	a := &App{
 		deps:              deps,
 		page:              ui.NewSignal("chat"),
@@ -103,9 +123,13 @@ func New(deps Deps) *App {
 		searchQuery:       ui.NewSignal(""),
 		filter:            ui.NewSignal("全部"),
 		approvals:         ui.NewSignalFunc[[]pendingApproval](nil, nil),
-		reviewOpen:        ui.NewSignal(false),
+		reviewOpen:        ui.NewSignal(reviewOpen),
 		settingsDirty:     ui.NewSignal(false),
-		sidebarOpen:       ui.NewSignal(true),
+		sidebarOpen:       ui.NewSignal(sidebarOpen),
+		sidebarWidth:      ui.NewSignal(prefs.SidebarWidth),
+		reviewWidth:       ui.NewSignal(prefs.ReviewWidth),
+		theme:             ui.NewSignal(prefs.Theme),
+		vibrancy:          ui.NewSignal(prefs.Vibrancy),
 		collapseRev:       ui.NewSignal(0),
 		collapsedProjects: map[string]bool{},
 		deleteOpen:        ui.NewSignal(false),
@@ -120,6 +144,7 @@ func New(deps Deps) *App {
 	a.st = newSettingsState(a)
 	a.tk = newTasksState(a)
 	a.rv = newReviewState(a)
+	a.terminal = newTerminalState(a)
 	return a
 }
 
@@ -127,14 +152,25 @@ func New(deps Deps) *App {
 func (a *App) Start() {
 	a.initState()
 	a.startBusSink()
-	mygo.NewWindow(mygo.WindowOptions{
+	a.applyTheme()
+	opts := mygo.WindowOptions{
 		Title:           appTitle,
 		Width:           1400,
 		Height:          900,
 		MinWidth:        900,
 		MinHeight:       600,
-		BackgroundColor: "#0d1117",
+		BackgroundColor: backgroundColorForTheme(a.theme.Peek()),
 		Content:         ui.View(a.view),
+	}
+	if vib := vibrancyOf(a.vibrancy.Peek()); vib != mygo.VibrancyNone {
+		// 系统材质需要透明窗口背景才能透出；主内容区在启用材质时使用透明背景。
+		opts.Transparent = true
+		opts.Vibrancy = vib
+		opts.BackgroundColor = ""
+	}
+	a.mainWin = mygo.NewWindow(opts)
+	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		a.terminal.close()
 	})
 }
 
@@ -291,6 +327,7 @@ func (a *App) selectThread(id string) {
 			a.wsPath.Set(target)
 			a.refreshWorkspaces()
 			a.checkTrust()
+			a.terminal.resetForWorkspace()
 		}
 	}
 	a.activeID.Set(id)
@@ -325,6 +362,7 @@ func (a *App) browseWorkspace() {
 			a.wsPath.Set(p)
 			a.refreshWorkspaces()
 			a.checkTrust()
+			a.terminal.resetForWorkspace()
 			if a.reviewOpen.Peek() {
 				a.rv.refresh()
 			}
@@ -425,6 +463,7 @@ func (a *App) requestCloseSettings() {
 func (a *App) toggleReview() {
 	open := !a.reviewOpen.Peek()
 	a.reviewOpen.Set(open)
+	a.scheduleSavePrefs()
 	if open {
 		a.rv.refresh()
 	}
@@ -433,6 +472,17 @@ func (a *App) toggleReview() {
 // toggleSidebar 显示/隐藏左侧栏。
 func (a *App) toggleSidebar() {
 	a.sidebarOpen.Set(!a.sidebarOpen.Peek())
+	a.scheduleSavePrefs()
+}
+
+// rootBg 主内容区背景：启用窗口材质时透明以露出系统材质，否则使用主题背景色。
+func (a *App) rootBg() s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if a.vibrancy.Get() != "" {
+			return s.Background(s.Transparent)
+		}
+		return s.Background(s.Palette.Background)
+	})
 }
 
 // focusSearch 聚焦侧栏会话搜索框（必要时先展开侧栏）。
@@ -508,10 +558,8 @@ var (
 	cardStyle  = s.Of(s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	sidebarStyle = s.Of(
-		s.Width(250), s.NoShrink(true), s.Height(s.Fill),
+		s.Width(s.Fill), s.Height(s.Fill),
 		s.Padding(10), s.Gap(8),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border),
 	)
 	itemRow = s.Of(
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
@@ -535,22 +583,46 @@ func (a *App) view() {
 		a.requestCloseSettings()
 	})
 
-	ui.Row().Style(fillRow).Children(func() {
-		ui.Show(a.sidebarOpen, func() { a.sidebarView() })
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
-			ui.Show(func() bool { return a.page.Get() == "settings" }, func() {
-				a.settingsPage()
-			}, func() {
-				a.threadPage()
+	ui.Split(a.sidebarWidth, func() {
+		a.sidebarView()
+	}, func() {
+		ui.Split(a.reviewWidth, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), a.rootBg()).Children(func() {
+				ui.Show(func() bool { return a.page.Get() == "settings" }, func() {
+					a.settingsPage()
+				}, func() {
+					ui.Show(func() bool { return a.page.Get() == "terminal" }, func() {
+						a.terminalPage()
+					}, func() {
+						a.threadPage()
+					})
+				})
 			})
-		})
-	})
+		}, func() {
+			a.reviewPanel()
+		}).Second().
+			Collapsed(func() bool { return a.page.Get() != "chat" || !a.reviewOpen.Get() }).
+			Limits(ui.SplitLimits{FirstMin: 480, SecondMin: 260, SecondMax: 640}).
+			Reset(380).
+			Style(s.Width(s.Fill), s.Height(s.Fill))
+	}).Collapsed(a.sidebarOpen).
+		Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 420}).
+		Reset(250).
+		Style(s.Width(s.Fill), s.Height(s.Fill))
+	// 拖拽分隔条后防抖保存布局偏好。
+	ui.Watch(a.sidebarWidth.Get, func(_, _ float32) { a.scheduleSavePrefs() })
+	ui.Watch(a.reviewWidth.Get, func(_, _ float32) { a.scheduleSavePrefs() })
 	a.dialogs()
 }
 
 // sidebarView 左侧栏：品牌、新建/搜索、视图切换、会话列表或任务列表、底部入口。
 func (a *App) sidebarView() {
-	ui.Column().Style(sidebarStyle).Children(func() {
+	ui.Column().Style(sidebarStyle, s.Dynamic(func() s.Attr {
+		if a.vibrancy.Get() != "" {
+			return s.Background(s.Palette.Surface.Alpha(0.86))
+		}
+		return s.Background(s.Palette.Surface)
+	})).Children(func() {
 		ui.Column().Style(s.Gap(2)).Children(func() {
 			ui.Text(appTitle).Style(s.FontWeight(s.Bold), s.FontSize(16))
 			ui.Text("多 Agent 编码助手").Style(smallMuted)

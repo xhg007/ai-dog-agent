@@ -8,13 +8,13 @@ import (
 // AsyncWriter 异步写入器：写操作经单 goroutine 串行提交，不阻塞对话主链路；
 // 落库失败仅记 slog 警告（可观测性数据允许偶发丢失，FR-5.2）。
 type AsyncWriter struct {
-	store  Store
-	ops    chan func(Store) error
-	done   chan struct{}
-	wg     sync.WaitGroup
+	store     Store
+	ops       chan func(Store) error
+	done      chan struct{}
+	wg        sync.WaitGroup
 	closeOnce sync.Once
-	closed bool
-	mu     sync.Mutex
+	closed    bool
+	mu        sync.Mutex
 }
 
 // NewAsyncWriter 启动后台写入循环。

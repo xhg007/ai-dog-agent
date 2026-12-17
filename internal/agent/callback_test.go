@@ -17,9 +17,9 @@ import (
 	"ai-dog-agent/internal/task"
 )
 
-func newObsTestEnv(t *testing.T) (*task.Manager, *store.DuckDBStore, <-chan eventbus.Event, func()) {
+func newObsTestEnv(t *testing.T) (*task.Manager, *store.SQLiteStore, <-chan eventbus.Event, func()) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "obs.duckdb"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "obs.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -166,10 +166,14 @@ func gitStatusColor(status string) s.Color {
 func (a *App) reviewPanel() {
 	r := a.rv
 	ui.Column().Style(
-		s.Width(380), s.NoShrink(true), s.Height(s.Fill),
+		s.Width(s.Fill), s.Height(s.Fill),
 		s.Padding(10), s.Gap(8),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border),
+		s.Dynamic(func() s.Attr {
+			if a.vibrancy.Get() != "" {
+				return s.Background(s.Palette.Surface.Alpha(0.86))
+			}
+			return s.Background(s.Palette.Surface)
+		}),
 	).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text("审查").Style(s.FontWeight(s.Bold), s.Grow(1))

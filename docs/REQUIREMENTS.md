@@ -204,7 +204,7 @@ ai-dog-agent/
 | FR-5.2 | 任务持久化 | ✅ 先行落地轻量版：会话元数据 + 消息历史（含工具步骤）按会话落盘为 `%AppData%/ai-dog-agent/sessions/*.json`，重启后线程列表与对话历史完整恢复；SQLite `tasks/task_events/token_usage` 表仍属 M5 |
 | FR-5.3 | 中断与恢复 | ✅ 部分：用户可中断运行中任务（取消 context）；消息历史持久化并在后续轮次回放给模型（无状态客户端管理历史）；断点级 checkpoint 恢复仍属 M5 |
 | FR-5.4 | Token/成本统计 | Eino Callback 采集每次调用 input/output tokens，按模型单价配置折算成本；设置页可编辑单价；任务/日维度报表 |
-| FR-5.5 | 日志与 Tracing | ✅ slog 结构化日志（文件 + 控制台）；span 支持写入 DuckDB / 导出 OTLP/HTTP / 关闭三种模式；Eino Callback 织入 LLM Span / Tool Span（含 usage 与 tool 参数/结果）；观测台「追踪」视图展示 trace 汇总与 span 层级 |
+| FR-5.5 | 日志与 Tracing | ✅ slog 结构化日志（文件 + 控制台）；span 支持写入 SQLite / 导出 OTLP/HTTP / 关闭三种模式；Eino Callback 织入 LLM Span / Tool Span（含 usage 与 tool 参数/结果）；观测台「追踪」视图展示 trace 汇总与 span 层级 |
 | FR-5.6 | 模型故障切换 | 按模型列表顺序重试（网络错误/429/5xx 可切换），切换事件上报事件流 |
 
 ---
@@ -228,7 +228,7 @@ ai-dog-agent/
 | **M2 只读工具 + 项目理解** | read/list/search/git_diff + 索引器 + explorer Agent + 理解项目工作流 | FR-1 全部 |
 | **M3 写操作 + 审批** | write/edit + ApprovalManager + 前端审批弹层 + diff 预览 | ✅ 完成（FR-2.2/2.3、FR-4.1、FR-4.3） |
 | **M4 执行与修复** | shell/go_test/go_vet + 白名单 + fixer 循环 + 回滚 | ✅ 完成（FR-3.1~3.5、FR-4.2、FR-4.4 任务级累计 diff、FR-4.5 回滚 UI） |
-| **M5 生产化** | DuckDB 持久化、任务管理、完整断点恢复、Token 统计、故障切换 | ✅ 完成（FR-5.1~5.6；存储引擎按用户要求改用 DuckDB；OTel OTLP tracing 已接入设置页开关） |
+| **M5 生产化** | DuckDB 持久化、任务管理、完整断点恢复、Token 统计、故障切换 | ✅ 完成（FR-5.1~5.6；存储已按用户要求由 DuckDB 迁移为 SQLite；OTel OTLP tracing 已接入设置页开关） |
 | **M6 增强（后置）** | tree-sitter 向量检索、多 workspace 并行 | ✅ 多工作区列表 + 线程绑定已落地（切换线程自动切项目，单会话仍操作一个项目）；向量检索与真正并行待后续 |
 
 ---
