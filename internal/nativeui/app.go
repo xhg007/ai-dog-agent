@@ -772,8 +772,14 @@ func (a *App) threadList() {
 			})
 			return
 		}
-		for _, t := range list {
-			a.threadItem(t, activeID == t.ID, true, ws)
+		for _, g := range groupThreadsByTime(list, time.Now()) {
+			ui.Text(g.Label).Style(
+				s.FontSize(11), s.FontWeight(s.Bold),
+				s.TextColor(s.Palette.TextMuted), s.Padding(4, 6, 2, 6),
+			)
+			for _, t := range g.Threads {
+				a.threadItem(t, activeID == t.ID, true, ws)
+			}
 		}
 	})
 }

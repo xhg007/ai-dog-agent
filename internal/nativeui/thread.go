@@ -30,12 +30,22 @@ type uiMsg struct {
 	open    *ui.Signal[bool]
 	agent   *eventbus.AgentMessageData
 	images  []string // 用户消息附带的本地图片路径
+	// copied 是复制按钮的「已复制」反馈状态（惰性创建）。
+	copied *ui.Signal[bool]
 	// 工具调用耗时与失败状态（用于 trace 风格卡片；零值表示未知）。
 	startedAt time.Time
 	endedAt   time.Time
 	failed    bool
 	// tcOpen 是正文中文本形式工具调用卡片的展开状态（按调用序号）。
 	tcOpen map[int]*ui.Signal[bool]
+}
+
+// copiedSignal 返回该消息复制成功的反馈信号（惰性创建）。
+func (m *uiMsg) copiedSignal() *ui.Signal[bool] {
+	if m.copied == nil {
+		m.copied = ui.NewSignal(false)
+	}
+	return m.copied
 }
 
 // toolElapsed 返回工具调用的耗时（开始与结束都已知时）。
@@ -140,6 +150,11 @@ type threadState struct {
 	pickerIndex   *ui.Signal[int]
 	pendingImages *ui.Signal[[]string]
 
+	// 输入区交互状态：模型选择面板开合、搜索词与输入框聚焦。
+	modelPickerOpen *ui.Signal[bool]
+	modelQuery      *ui.Signal[string]
+	composerFocused *ui.Signal[bool]
+
 	nextID      int
 	list        *ui.ListElement[*uiMsg, int]
 	inputEl     *ui.TextAreaElement
@@ -176,6 +191,10 @@ func newThreadState(a *App) *threadState {
 		pendingImages: ui.NewSignalFunc[[]string](nil, nil),
 		atBottom:      ui.NewSignal(true),
 		agentTick:     ui.NewSignal(time.Now().UnixMilli()),
+
+		modelPickerOpen: ui.NewSignal(false),
+		modelQuery:      ui.NewSignal(""),
+		composerFocused: ui.NewSignal(false),
 	}
 	t.md.PreserveLineBreaks = true
 	return t
@@ -220,6 +239,8 @@ func (t *threadState) load(id string) {
 	t.atBottom.Set(true)
 	t.clearPicker()
 	t.pendingImages.Set(nil)
+	t.modelPickerOpen.Set(false)
+	t.modelQuery.Set("")
 	if id == "" {
 		return
 	}
@@ -1105,19 +1126,12 @@ func (t *threadState) messageRow(m *uiMsg) {
 				markdown.Stream(m.content, m.done, &t.md)
 			})
 			ui.Show(m.done, func() {
-				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6)).Children(func() {
-					ui.Button("复制").Tooltip("复制回复").OnClick(func() {
-						if c := ui.Current(); c != nil {
-							c.WriteClipboard(m.content.Peek())
-							c.Toast("已复制回复")
-						}
-					})
-				})
+				m.messageActions("复制回复")
 			})
 		})
 	case "user":
 		ui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(4), s.Width(s.Fill), s.Align(s.End)).Children(func() {
 				ui.Show(func() bool { return strings.TrimSpace(m.content.Get()) != "" }, func() {
 					ui.Text(m.content).Selectable().Style(
 						s.Padding(8, 12), s.Radius(12), s.Background(s.Palette.Surface), s.MaxWidth(640),
@@ -1134,6 +1148,9 @@ func (t *threadState) messageRow(m *uiMsg) {
 						}
 					})
 				}
+				ui.Show(func() bool { return strings.TrimSpace(m.content.Get()) != "" }, func() {
+					m.messageActions("复制消息")
+				})
 			})
 		})
 	case "tool":
@@ -1486,27 +1503,27 @@ func (t *threadState) composerView() {
 			})
 		})
 
-		ui.Column().Style(cardStyle, s.Padding(8), s.Gap(6)).Children(func() {
-			// 待发送图片附件缩略图（可逐一移除）。
+		ui.Column().Style(
+			s.Background(s.Palette.Background), s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				if t.composerFocused.Get() {
+					return s.BorderColor(s.Palette.Accent.Alpha(0.5))
+				}
+				return s.BorderColor(s.Palette.Border)
+			}),
+			s.Radius(14), s.Padding(10), s.Gap(8),
+		).Children(func() {
+			// 待发送图片附件（chips，可逐一移除）。
 			ui.Show(func() bool { return len(t.pendingImages.Get()) > 0 }, func() {
 				ui.Dynamic(func() {
 					imgs := t.pendingImages.Get()
 					if len(imgs) == 0 {
 						return
 					}
-					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 						for i, p := range imgs {
 							i, p := i, p
-							ui.Column().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-								if bmp := loadImageThumb(p, 128); bmp != nil {
-									ui.Image(bmp).Style(s.Width(56), s.Height(56), s.Radius(6))
-								} else {
-									ui.Text(filepath.Base(p)).Style(smallMuted)
-								}
-								ui.Button("×").Style(s.Padding(1, 5), s.MinWidth(20), s.Height(20)).Tooltip("移除图片").OnClick(func() {
-									t.removePendingImage(i)
-								})
-							})
+							t.composerImageChip(i, p)
 						}
 					})
 				})
@@ -1520,42 +1537,83 @@ func (t *threadState) composerView() {
 			})
 			in.OnChange(func() { t.onInputChange() })
 			in.OnTextKey(func(k ui.TextKey) bool { return t.onTextKey(k) })
-			in.Style(s.Width(s.Fill), s.MinHeight(64), s.MaxHeight(200))
+			in.Lines(1, 8)
+			in.OnFocus(func(focused bool) { t.composerFocused.Set(focused) })
+			in.Style(
+				s.Width(s.Fill), s.MinHeight(36), s.MaxHeight(200),
+				s.Background(s.Transparent), s.BorderWidth(0), s.Padding(2, 4),
+			)
 			t.inputEl = in
 
 			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return len(t.models.Get()) > 0 }, func() {
-					ui.Select(t.modelChoice, func() []string {
-						ms := t.models.Get()
-						out := make([]string, 0, len(ms))
-						for _, m := range ms {
-							out = append(out, modelDisplayLabel(m))
-						}
-						return out
-					}).Label("模型").Tooltip("切换模型（下一轮生效）").Style(s.MaxWidth(280))
-					ui.Watch(func() string { return t.modelChoice.Get() }, func(label, _ string) {
-						if label == "" {
-							return
-						}
-						for _, m := range t.models.Peek() {
-							if modelDisplayLabel(m) == label && m.ID != t.activeModel.Peek() {
-								t.switchModel(m.ID)
-								return
-							}
-						}
-					})
+					t.modelPickerView()
 				})
 				ui.Button("图片").Tooltip("添加图片附件（可多选）").OnClick(t.pickImages)
 				ui.Spacer()
-				ui.Show(t.running, func() {
-					ui.PrimaryButton("中断").OnClick(t.cancel)
-				}, func() {
-					ui.PrimaryButton("发送").Disabled(func() bool {
-						return strings.TrimSpace(t.input.Get()) == "" && len(t.pendingImages.Get()) == 0
-					}).OnClick(t.send)
+				ui.Dynamic(func() {
+					busy := t.running.Get()
+					empty := strings.TrimSpace(t.input.Get()) == "" && len(t.pendingImages.Get()) == 0
+					t.composerSendButton(busy, empty)
 				})
 			})
 		})
+	})
+}
+
+// composerImageChip 渲染待发送图片附件芯片：缩略图、文件名与移除按钮。
+func (t *threadState) composerImageChip(idx int, imgPath string) {
+	ui.Row().Style(
+		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
+		s.Padding(3, 6), s.Radius(8), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		if bmp := loadImageThumb(imgPath, 64); bmp != nil {
+			ui.Image(bmp).Style(s.Width(28), s.Height(28), s.Radius(4))
+		}
+		ui.Text(filepath.Base(imgPath)).Style(s.FontSize(11), s.MaxWidth(140), s.MaxLines(1))
+		ui.Box().Style(
+			s.Width(18), s.Height(18), s.Radius(4), s.Cursor(s.CursorPointer),
+		).Label("移除图片").Tooltip("移除图片").OnClick(func() {
+			t.removePendingImage(idx)
+		}).Draw(func(p *ui.Painter, r ui.Rect) {
+			cx, cy, k := r.X+r.W/2, r.Y+r.H/2, r.W/4
+			p.StrokePolyline([][2]float32{{cx - k, cy - k}, {cx + k, cy + k}}, 1.25, s.Palette.TextMuted)
+			p.StrokePolyline([][2]float32{{cx + k, cy - k}, {cx - k, cy + k}}, 1.25, s.Palette.TextMuted)
+		})
+	})
+}
+
+// composerSendButton 绘制圆形发送/停止按钮（参考 promptinput 的发送按钮）。
+func (t *threadState) composerSendButton(busy, empty bool) {
+	d := float32(30)
+	bg := s.Palette.Text
+	if empty && !busy {
+		bg = s.Palette.Text.Alpha(0.25)
+	}
+	label := "发送"
+	if busy {
+		label = "中断"
+	}
+	ui.Box().Style(
+		s.Width(d), s.Height(d), s.Radius(d/2), s.Background(bg), s.Cursor(s.CursorPointer),
+	).Label(label).Tooltip(label).OnClick(func() {
+		if busy {
+			t.cancel()
+			return
+		}
+		if empty {
+			return
+		}
+		t.send()
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy, k := r.X+r.W/2, r.Y+r.H/2, r.W/5
+		if busy {
+			p.Fill(ui.Rect{X: cx - k*0.8, Y: cy - k*0.8, W: k * 1.6, H: k * 1.6}, s.Palette.Background, 2)
+			return
+		}
+		p.StrokePolyline([][2]float32{{cx, cy + k*1.2}, {cx, cy - k*1.2}}, 2, s.Palette.Background)
+		p.StrokePolyline([][2]float32{{cx - k, cy - k*0.2}, {cx, cy - k*1.2}, {cx + k, cy - k*0.2}}, 2, s.Palette.Background)
 	})
 }
 
