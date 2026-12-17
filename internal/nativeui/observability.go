@@ -33,6 +33,13 @@ var obsKindLabels = map[string]string{
 	"model": "模型", "compress": "压缩", "session": "会话", "smith": "优化", "error": "错误",
 }
 
+// obsColCard 观测台分栏面板的卡片样式（背景、边框、内边距与圆角）。
+var obsColCard = s.Of(
+	s.Padding(10), s.Gap(6), s.Radius(8),
+	s.Background(s.Palette.Surface),
+	s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+)
+
 type obsSession struct {
 	ID            string
 	Title         string
@@ -618,7 +625,7 @@ func (o *observabilityState) loadTraces() {
 func (o *observabilityState) view() {
 	o.ctx.Store(ui.Current())
 	o.ensureLoaded()
-	ui.Column().Style(fillCol, s.Padding(12), s.Gap(8), s.Background(s.Palette.Background)).Children(func() {
+	ui.Column().Style(fillCol, s.Align(s.Stretch), s.Padding(12), s.Gap(8), s.Background(s.Palette.Background)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(observabilityWindowName).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
 			ui.Segmented(o.viewIdx, "实时协作", "追踪").Label("观测视图")
@@ -626,18 +633,20 @@ func (o *observabilityState) view() {
 		o.summaryView()
 		ui.Box().Style(divider)
 		ui.Show(func() bool { return o.viewIdx.Get() == 0 }, func() {
-			ui.Row().Style(s.Direction(s.Horizontal), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(4)).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), obsColCard).Children(func() {
 					ui.Text("Agent 协作拓扑").Style(s.FontWeight(s.Bold))
+					ui.Box().Style(divider)
 					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 						ui.Dynamic(func() { o.topologyView() })
 					})
 				})
-				ui.Column().Style(s.Width(430), s.NoShrink(true), s.Height(s.Fill), s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Width(430), s.NoShrink(true), s.Height(s.Fill), obsColCard).Children(func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text("事件流").Style(s.FontWeight(s.Bold), s.Grow(1))
 						ui.Select(o.eventFilter, []string{"全部", "工具", "私聊", "审批", "任务", "其他"}).Label("事件过滤").Style(s.Width(110))
 					})
+					ui.Box().Style(divider)
 					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 						ui.Dynamic(func() { o.eventsView() })
 					})
@@ -831,13 +840,18 @@ func (o *observabilityState) tracesView() {
 		o.traceLoaded = true
 		o.loadTraces()
 	}
-	ui.Row().Style(s.Direction(s.Horizontal), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
-		ui.Column().Style(s.Width(360), s.NoShrink(true), s.Height(s.Fill), s.Gap(4)).Children(func() {
-			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(
+		s.Direction(s.Horizontal), s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
+		s.Align(s.Stretch), s.Gap(8),
+	).Children(func() {
+		// 左列：追踪列表
+		ui.Column().Style(s.Width(320), s.NoShrink(true), s.Height(s.Fill), obsColCard).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 				ui.Text("追踪").Style(s.FontWeight(s.Bold), s.Grow(1))
 				ui.Button("刷新").Tooltip("刷新追踪").OnClick(o.loadTraces)
 			})
-			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Box().Style(divider)
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				ui.Dynamic(func() {
 					if e := o.traceErr.Get(); e != "" {
 						ui.Text(e).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
@@ -869,29 +883,44 @@ func (o *observabilityState) tracesView() {
 				})
 			})
 		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(4)).Children(func() {
-			ui.Dynamic(func() {
-				sel := o.selectedTrace.Get()
-				if sel == "" {
-					ui.Text("选择一条追踪").Style(s.FontWeight(s.Bold))
-					ui.Text("从左侧选择一条追踪查看 span 详情。").Style(smallMuted)
-					return
-				}
-				spans := o.spans.Get()
-				ui.Text(fmt.Sprintf("Trace %s（%d span）", shortPlain(sel), len(spans))).Style(s.FontWeight(s.Bold))
-				if e := o.traceErr.Get(); e != "" {
-					ui.Text(e).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-					return
-				}
-				if len(spans) == 0 {
-					ui.Text("加载中…").Style(smallMuted)
-					return
-				}
-				byID := make(map[string]store.SpanRow, len(spans))
-				for _, sp := range spans {
-					byID[sp.SpanID] = sp
-				}
-				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		// 右列：span 详情
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), obsColCard).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+				ui.Text(func() string {
+					sel := o.selectedTrace.Get()
+					if sel == "" {
+						return "Span 详情"
+					}
+					return "Trace " + shortPlain(sel)
+				}).Style(s.FontWeight(s.Bold), s.Grow(1))
+				ui.Text(func() string {
+					if o.selectedTrace.Get() == "" {
+						return ""
+					}
+					return fmt.Sprintf("%d span", len(o.spans.Get()))
+				}).Style(smallMuted)
+			})
+			ui.Box().Style(divider)
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				ui.Dynamic(func() {
+					sel := o.selectedTrace.Get()
+					if e := o.traceErr.Get(); e != "" {
+						ui.Text(e).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+						return
+					}
+					if sel == "" {
+						ui.Text("从左侧选择一条追踪查看 span 详情。").Style(smallMuted)
+						return
+					}
+					spans := o.spans.Get()
+					if len(spans) == 0 {
+						ui.Text("加载中…").Style(smallMuted)
+						return
+					}
+					byID := make(map[string]store.SpanRow, len(spans))
+					for _, sp := range spans {
+						byID[sp.SpanID] = sp
+					}
 					for _, sp := range spans {
 						depth := obsSpanDepth(sp, byID)
 						indent := ""
@@ -899,12 +928,23 @@ func (o *observabilityState) tracesView() {
 							indent = strings.Repeat("    ", depth)
 						}
 						ui.Text(fmt.Sprintf("%s%s  ·  %s · %s", indent, sp.Name, sp.Kind, formatDuration(sp.DurationMS))).
-							Style(s.FontSize(12))
+							Style(s.FontSize(12), s.TextColor(obsSpanColor(sp.Status)))
 					}
 				})
 			})
 		})
 	})
+}
+
+func obsSpanColor(status string) s.Color {
+	st := strings.ToLower(status)
+	if strings.Contains(st, "error") {
+		return s.Palette.Danger
+	}
+	if strings.Contains(st, "ok") {
+		return s.Palette.Text
+	}
+	return s.Palette.TextMuted
 }
 
 // ---- 格式化与辅助 ----
