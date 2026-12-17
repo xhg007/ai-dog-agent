@@ -841,7 +841,7 @@ func (t *threadState) headerView() {
 				return v
 			}
 			return "新会话"
-		}).Style(s.FontSize(15), s.FontWeight(s.Bold), s.MaxWidth(360))
+		}).Style(s.FontSize(15), s.FontWeight(s.Bold), s.MaxWidth(360), s.MaxLines(1))
 		ui.Show(func() bool { return t.agentID.Get() != "" }, func() {
 			ui.Text(func() string {
 				id := t.agentID.Get()
@@ -957,8 +957,10 @@ func (t *threadState) toolCard(m *uiMsg) {
 			})
 		})
 		ui.Show(m.open, func() {
-			ui.Text(func() string { return truncateText(m.content.Get(), 2000) }).
-				Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.ScrollView().Style(s.MaxHeight(260), s.Width(s.Fill)).Children(func() {
+				ui.Text(func() string { return truncateText(m.content.Get(), 2000) }).
+					Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
 		})
 	})
 }

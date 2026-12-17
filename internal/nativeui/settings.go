@@ -27,8 +27,9 @@ type detectState struct {
 type settingsState struct {
 	app *App
 
-	tab *ui.Signal[int]
-	rev *ui.Signal[int]
+	tab         *ui.Signal[int]
+	rev         *ui.Signal[int]
+	scrollReset *ui.Signal[int]
 
 	cfg           config.Config
 	configDir     string
@@ -67,6 +68,7 @@ func newSettingsState(a *App) *settingsState {
 		app:            a,
 		tab:            ui.NewSignal(0),
 		rev:            ui.NewSignal(0),
+		scrollReset:    ui.NewSignal(0),
 		errorMsg:       ui.NewSignal(""),
 		saved:          ui.NewSignal(false),
 		busy:           ui.NewSignal(false),
@@ -136,14 +138,18 @@ func (a *App) onOpenSettings() {
 	}
 	a.settingsDirty.Set(false)
 	s.saved.Set(false)
+	s.scrollReset.Update(func(v int) int { return v + 1 })
 	s.bump()
 }
 
 // ---- 表单辅助 ----
 
 func formRow(label string, build func()) {
-	ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center), sty.Width(sty.Fill)).Children(func() {
-		ui.Text(label).Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted), sty.Width(150), sty.NoShrink(true))
+	ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Start), sty.Width(sty.Fill)).Children(func() {
+		ui.Text(label).Style(
+			sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted),
+			sty.Width(150), sty.NoShrink(true), sty.PaddingTop(5),
+		)
 		build()
 	})
 }
@@ -216,29 +222,34 @@ func (a *App) settingsPage() {
 			ui.Button("← 返回对话").OnClick(a.requestCloseSettings)
 		})
 		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量").Label("设置分区")
-		ui.ScrollView().Style(sty.Grow(1), sty.MinHeight(0)).Children(func() {
-			ui.Dynamic(func() {
-				tab := s.tab.Get()
-				_ = s.rev.Get()
-				switch tab {
-				case 0:
-					s.modelsTab()
-				case 1:
-					s.skillsTab()
-				case 2:
-					s.mcpTab()
-				case 3:
-					s.projectTab()
-				case 4:
-					s.securityTab()
-				case 5:
-					s.telemetryTab()
-				case 6:
-					s.usageTab()
-				}
-				if e := s.errorMsg.Get(); e != "" {
-					ui.Text("保存失败："+e).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
-				}
+		// 切换分区或重新打开设置页时重建滚动视图，回到顶部。
+		ui.DynamicOn(func() string {
+			return fmt.Sprintf("%d:%d", s.tab.Get(), s.scrollReset.Get())
+		}, func(_ string) {
+			ui.ScrollView().Style(sty.Grow(1), sty.MinHeight(0)).Children(func() {
+				ui.Dynamic(func() {
+					tab := s.tab.Get()
+					_ = s.rev.Get()
+					switch tab {
+					case 0:
+						s.modelsTab()
+					case 1:
+						s.skillsTab()
+					case 2:
+						s.mcpTab()
+					case 3:
+						s.projectTab()
+					case 4:
+						s.securityTab()
+					case 5:
+						s.telemetryTab()
+					case 6:
+						s.usageTab()
+					}
+					if e := s.errorMsg.Get(); e != "" {
+						ui.Text("保存失败："+e).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
+					}
+				})
 			})
 		})
 		ui.Show(func() bool { return s.tab.Get() != 6 }, func() {
@@ -643,6 +654,7 @@ func (s *settingsState) presetDialog() {
 					return out
 				})
 				sel.Label("供应商")
+				sel.Style(sty.Grow(1), sty.MaxWidth(360))
 				ui.Watch(func() string { return s.presetName.Get() }, func(name, _ string) {
 					for i := range providerPresets {
 						if providerPresets[i].Name == name && providerPresets[i].ID != s.presetCur {
@@ -862,6 +874,7 @@ func (s *settingsState) mcpCard(mcps *[]config.MCPServerConfig, i int, m config.
 			sig := ui.NewSignal(tr)
 			sel := ui.Select(sig, []string{"auto", "stdio", "http", "sse"})
 			sel.Label("连接方式")
+			sel.Style(sty.Grow(1), sty.MaxWidth(260))
 			sel.OnChange(func() {
 				(*mcps)[i].Transport = sig.Peek()
 				s.markDirty()
@@ -1143,6 +1156,7 @@ func (s *settingsState) modelSelectRow(current string, defaultLabel string, onCh
 	sig := ui.NewSignal(label)
 	sel := ui.Select(sig, opts)
 	sel.Label("模型覆盖")
+	sel.Style(sty.Grow(1), sty.MaxWidth(420))
 	sel.OnChange(func() {
 		v := sig.Peek()
 		if v == defaultLabel {
@@ -1194,6 +1208,7 @@ func (s *settingsState) agentCard(i int) {
 			sig := ui.NewSignalFunc[[]string](append([]string(nil), ag.Tools...), nil)
 			tf := ui.TokenField(sig, s.toolNames())
 			tf.Label("工具集")
+			tf.Style(sty.Grow(1))
 			tf.OnChange(func() {
 				s.agents[i].Tools = append([]string(nil), sig.Peek()...)
 				s.markDirty()
@@ -1203,6 +1218,7 @@ func (s *settingsState) agentCard(i int) {
 			sig := ui.NewSignalFunc[[]string](append([]string(nil), ag.Skills...), nil)
 			tf := ui.TokenField(sig, s.skillNames())
 			tf.Label("Skills")
+			tf.Style(sty.Grow(1))
 			tf.OnChange(func() {
 				s.agents[i].Skills = append([]string(nil), sig.Peek()...)
 				s.markDirty()
@@ -1212,6 +1228,7 @@ func (s *settingsState) agentCard(i int) {
 			sig := ui.NewSignalFunc[[]string](append([]string(nil), ag.MCPServers...), nil)
 			tf := ui.TokenField(sig, s.mcpNames())
 			tf.Label("MCP Servers")
+			tf.Style(sty.Grow(1))
 			tf.OnChange(func() {
 				s.agents[i].MCPServers = append([]string(nil), sig.Peek()...)
 				s.markDirty()
@@ -1323,6 +1340,7 @@ func (s *settingsState) projectMainEditor() {
 		sig := ui.NewSignalFunc[[]string](append([]string(nil), main.Tools...), nil)
 		tf := ui.TokenField(sig, s.toolNames())
 		tf.Label("工具")
+		tf.Style(sty.Grow(1))
 		tf.OnChange(func() {
 			s.project.Main.Tools = append([]string(nil), sig.Peek()...)
 			s.markDirty()
@@ -1332,6 +1350,7 @@ func (s *settingsState) projectMainEditor() {
 		sig := ui.NewSignalFunc[[]string](append([]string(nil), main.Skills...), nil)
 		tf := ui.TokenField(sig, s.skillNames())
 		tf.Label("Skills")
+		tf.Style(sty.Grow(1))
 		tf.OnChange(func() {
 			s.project.Main.Skills = append([]string(nil), sig.Peek()...)
 			s.markDirty()
@@ -1341,6 +1360,7 @@ func (s *settingsState) projectMainEditor() {
 		sig := ui.NewSignalFunc[[]string](append([]string(nil), main.MCPServers...), nil)
 		tf := ui.TokenField(sig, s.mcpNames())
 		tf.Label("MCP Servers")
+		tf.Style(sty.Grow(1))
 		tf.OnChange(func() {
 			s.project.Main.MCPServers = append([]string(nil), sig.Peek()...)
 			s.markDirty()
@@ -1454,6 +1474,7 @@ func (s *settingsState) telemetryTab() {
 			sig := ui.NewSignal(cur)
 			sel := ui.Select(sig, labels)
 			sel.Label("输出方式")
+			sel.Style(sty.Grow(1), sty.MaxWidth(320))
 			sel.OnChange(func() {
 				l := sig.Peek()
 				switch l {

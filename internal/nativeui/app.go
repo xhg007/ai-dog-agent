@@ -507,7 +507,9 @@ func (a *App) sidebarView() {
 		ui.TextInput(a.searchQuery).Placeholder("搜索会话").Label("搜索会话")
 		ui.Segmented(a.sideView, "项目", "最近", "任务").Label("侧栏视图")
 		ui.Row().Style(rowGap8).Children(func() {
-			ui.Select(a.filter, []string{"全部", "运行中"}).Style(s.Grow(1)).Label("筛选会话")
+			ui.Show(func() bool { return a.sideView.Get() != 2 }, func() {
+				ui.Select(a.filter, []string{"全部", "运行中"}).Style(s.Grow(1)).Label("筛选会话")
+			})
 			ui.Button("＋").Tooltip("添加项目目录").OnClick(a.browseWorkspace)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -627,7 +629,7 @@ func (a *App) threadItem(t agent.SessionInfo, active bool, showProject bool, ws 
 			}
 			ui.Text(meta).Style(smallMuted)
 		})
-		ui.Button("×").Tooltip("删除会话").OnClick(func() {
+		ui.Button("×").Style(s.Padding(2, 6), s.MinWidth(24), s.Height(24)).Tooltip("删除会话").OnClick(func() {
 			a.deleteID = t.ID
 			a.deleteOpen.Set(true)
 		})

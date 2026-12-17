@@ -643,6 +643,7 @@ func (o *observabilityState) view() {
 					})
 				})
 			})
+			ui.Box().Style(divider)
 			ui.Dynamic(func() { o.tasksBarView() })
 		}, func() {
 			o.tracesView()
