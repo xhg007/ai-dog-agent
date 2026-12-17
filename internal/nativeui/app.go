@@ -33,6 +33,8 @@ type Deps struct {
 	Tasks         *service.TaskService
 	MCP           *service.MCPService
 	Observability *service.ObservabilityService
+	// IconPNG 应用图标 PNG 原始数据（用于系统托盘图标）。
+	IconPNG []byte
 }
 
 // pendingApproval 待审批请求（按会话归集到对话页展示）。
@@ -53,8 +55,8 @@ type App struct {
 	ctx atomic.Pointer[ui.Context]
 
 	// 全局信号（只在主线程读写）
-	page          *ui.Signal[string] // chat | settings
-	sideView      *ui.Signal[int]    // 0 项目 1 最近 2 任务
+	page          *ui.Signal[string] // chat | settings | terminal
+	sideView      *ui.Signal[int]    // 0 项目 1 最近 2 任务 3 文件
 	threads       *ui.Signal[[]agent.SessionInfo]
 	activeID      *ui.Signal[string]
 	wsPath        *ui.Signal[string]
@@ -75,6 +77,8 @@ type App struct {
 	theme        *ui.Signal[string] // dark | light | system
 	vibrancy     *ui.Signal[string] // "" | mica | acrylic | sidebar | glass
 	mainWin      *mygo.Window
+	tray         *mygo.Tray
+	quitting     bool
 
 	prefsMu      sync.Mutex
 	prefsPending uiPrefs
@@ -96,6 +100,7 @@ type App struct {
 	tk       *tasksState
 	rv       *reviewState
 	terminal *terminalState
+	files    *filesState
 
 	obsMu sync.Mutex
 	obs   *observabilityState
@@ -145,6 +150,7 @@ func New(deps Deps) *App {
 	a.tk = newTasksState(a)
 	a.rv = newReviewState(a)
 	a.terminal = newTerminalState(a)
+	a.files = newFilesState(a)
 	return a
 }
 
@@ -157,8 +163,8 @@ func (a *App) Start() {
 		Title:           appTitle,
 		Width:           1400,
 		Height:          900,
-		MinWidth:        900,
-		MinHeight:       600,
+		MinWidth:        1120,
+		MinHeight:       700,
 		BackgroundColor: backgroundColorForTheme(a.theme.Peek()),
 		Content:         ui.View(a.view),
 	}
@@ -169,9 +175,19 @@ func (a *App) Start() {
 		opts.BackgroundColor = ""
 	}
 	a.mainWin = mygo.NewWindow(opts)
+	// 关闭主窗口时隐藏到系统托盘（真正退出走托盘菜单或应用退出流程）。
+	a.mainWin.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting || a.tray == nil {
+			return
+		}
+		e.PreventDefault()
+		a.mainWin.Hide()
+	})
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		a.quitting = true
 		a.terminal.close()
 	})
+	a.setupTray()
 }
 
 // initState 载入会话/工作区/待审批等初始状态（主线程）。
@@ -530,8 +546,8 @@ func (a *App) OpenObservabilityWindow() error {
 		Title:           observabilityWindowName,
 		Width:           1100,
 		Height:          760,
-		MinWidth:        880,
-		MinHeight:       560,
+		MinWidth:        960,
+		MinHeight:       640,
 		BackgroundColor: "#0d1117",
 		Content:         ui.View(o.view),
 	})
@@ -559,6 +575,7 @@ var (
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	sidebarStyle = s.Of(
 		s.Width(s.Fill), s.Height(s.Fill),
+		s.MinWidth(220),
 		s.Padding(10), s.Gap(8),
 	)
 	itemRow = s.Of(
@@ -609,11 +626,11 @@ func (a *App) view() {
 			a.reviewPanel()
 		}).Second().
 			Collapsed(func() bool { return a.page.Get() != "chat" || !a.reviewOpen.Get() }).
-			Limits(ui.SplitLimits{FirstMin: 480, SecondMin: 260, SecondMax: 640}).
+			Limits(ui.SplitLimits{FirstMin: 560, SecondMin: 300, SecondMax: 640}).
 			Reset(380).
 			Style(s.Width(s.Fill), s.Height(s.Fill))
 	}).Collapsed(a.sidebarOpen).
-		Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 420}).
+		Limits(ui.SplitLimits{FirstMin: 220, FirstMax: 420}).
 		Reset(250).
 		Style(s.Width(s.Fill), s.Height(s.Fill))
 	// 拖拽分隔条后防抖保存布局偏好。
@@ -639,18 +656,24 @@ func (a *App) sidebarView() {
 		search.Placeholder("搜索会话")
 		search.Label("搜索会话")
 		a.searchEl = search
-		ui.Segmented(a.sideView, "项目", "最近", "任务").Label("侧栏视图")
+		ui.Segmented(a.sideView, "项目", "最近", "任务", "文件").Label("侧栏视图")
 		ui.Row().Style(rowGap8).Children(func() {
-			ui.Show(func() bool { return a.sideView.Get() != 2 }, func() {
+			ui.Show(func() bool { return a.sideView.Get() != 2 && a.sideView.Get() != 3 }, func() {
 				ui.Select(a.filter, []string{"全部", "运行中"}).Style(s.Grow(1)).Label("筛选会话")
+			})
+			ui.Show(func() bool { return a.sideView.Get() == 3 }, func() {
+				ui.Button("刷新").Style(s.Grow(1)).Tooltip("刷新文件列表").OnClick(func() { a.files.reload() })
 			})
 			ui.Button("＋").Tooltip("添加项目目录").OnClick(a.browseWorkspace)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
-				if a.sideView.Get() == 2 {
+				switch a.sideView.Get() {
+				case 2:
 					a.tasksPanel()
-				} else {
+				case 3:
+					a.filesPanel()
+				default:
 					a.threadList()
 				}
 			})

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +19,10 @@ import (
 
 // StoredMessage 持久化的对话消息（与前端 Msg 对齐）。
 type StoredMessage struct {
-	Role    string `json:"role"` // user | assistant | tool | error
-	Content string `json:"content"`
-	Tool    string `json:"tool,omitempty"`
+	Role    string   `json:"role"` // user | assistant | tool | error
+	Content string   `json:"content"`
+	Tool    string   `json:"tool,omitempty"`
+	Images  []string `json:"images,omitempty"` // 用户消息附带的图片路径
 }
 
 // sessionRecord 单个会话的内存快照（落盘时拆成 meta.json + messages.jsonl）。
@@ -252,7 +254,7 @@ func (s *sessionStore) loadDirLocked(id string) (*sessionRecord, error) {
 		ID: meta.ID, AgentID: meta.AgentID, Title: meta.Title,
 		WorkspacePath: meta.WorkspacePath,
 		CreatedAt:     meta.CreatedAt, LastActive: meta.LastActive,
-		Messages:      msgs,
+		Messages: msgs,
 	}, nil
 }
 
@@ -399,7 +401,7 @@ func (s *ChatService) snapshotLocked(sess *chatSession) sessionRecord {
 		ID: sess.id, AgentID: sess.agentID, Title: sess.title,
 		WorkspacePath: sess.wsPath,
 		CreatedAt:     sess.createdAt.UnixMilli(), LastActive: sess.lastActive.UnixMilli(),
-		Messages:      append([]StoredMessage(nil), sess.messages...),
+		Messages: append([]StoredMessage(nil), sess.messages...),
 	}
 }
 
@@ -448,7 +450,7 @@ func historyMessages(msgs []StoredMessage) []*schema.Message {
 	for _, m := range msgs {
 		switch m.Role {
 		case "user":
-			out = append(out, schema.UserMessage(m.Content))
+			out = append(out, userSchemaMessage(m))
 		case "assistant":
 			if m.Content != "" {
 				out = append(out, schema.AssistantMessage(m.Content, nil))
@@ -456,4 +458,84 @@ func historyMessages(msgs []StoredMessage) []*schema.Message {
 		}
 	}
 	return out
+}
+
+// userSchemaMessage 构造用户消息：带图片附件时使用多模态内容（文本 + image_url base64）。
+func userSchemaMessage(m StoredMessage) *schema.Message {
+	if len(m.Images) == 0 {
+		return schema.UserMessage(m.Content)
+	}
+	parts := make([]schema.MessageInputPart, 0, len(m.Images)+1)
+	if m.Content != "" {
+		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: m.Content})
+	}
+	for _, p := range m.Images {
+		if part, ok := imageInputPart(p); ok {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		return schema.UserMessage(m.Content)
+	}
+	return &schema.Message{Role: schema.User, UserInputMultiContent: parts}
+}
+
+// maxImageInputBytes 单张图片送入模型的大小上限（10 MB）。
+const maxImageInputBytes = 10 << 20
+
+// imageInputPart 读取本地图片为 base64 多模态输入段；读取失败或过大时跳过。
+func imageInputPart(path string) (schema.MessageInputPart, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 || len(data) > maxImageInputBytes {
+		return schema.MessageInputPart{}, false
+	}
+	b64 := base64.StdEncoding.EncodeToString(data)
+	return schema.MessageInputPart{
+		Type: schema.ChatMessagePartTypeImageURL,
+		Image: &schema.MessageInputImage{
+			MessagePartCommon: schema.MessagePartCommon{
+				Base64Data: &b64,
+				MIMEType:   imageMIME(path),
+			},
+			Detail: schema.ImageURLDetailAuto,
+		},
+	}, true
+}
+
+// imageMIME 按扩展名推断图片 MIME 类型（模型接口要求的 MIMEType）。
+func imageMIME(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return "image/png"
+	}
+}
+
+// messageText 提取消息的可读文本（用于压缩摘要与 token 估算）：多模态消息拼接文本段并标注图片。
+func messageText(m *schema.Message) string {
+	if m == nil {
+		return ""
+	}
+	if len(m.UserInputMultiContent) == 0 {
+		return m.Content
+	}
+	var sb strings.Builder
+	images := 0
+	for _, p := range m.UserInputMultiContent {
+		switch p.Type {
+		case schema.ChatMessagePartTypeText:
+			sb.WriteString(p.Text)
+		case schema.ChatMessagePartTypeImageURL:
+			images++
+		}
+	}
+	if images > 0 {
+		fmt.Fprintf(&sb, "\n[图片 x%d]", images)
+	}
+	return sb.String()
 }

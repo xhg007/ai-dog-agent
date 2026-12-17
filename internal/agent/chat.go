@@ -272,7 +272,8 @@ func (s *ChatService) configChanged(sess *chatSession) bool {
 }
 
 // SendMessage 向指定会话发送用户消息，异步执行，过程与结果通过事件流推送。
-func (s *ChatService) SendMessage(sessionID string, content string) error {
+// images 为可选的本地图片路径，随用户消息以多模态内容送入模型。
+func (s *ChatService) SendMessage(sessionID string, content string, images ...string) error {
 	sess, err := s.claimSession(sessionID)
 	if err != nil {
 		return err
@@ -303,9 +304,17 @@ func (s *ChatService) SendMessage(sessionID string, content string) error {
 		}
 	}
 	if sess.title == "" {
-		sess.title = truncateTitle(content)
+		titleSrc := content
+		if strings.TrimSpace(titleSrc) == "" && len(images) > 0 {
+			titleSrc = "图片消息"
+		}
+		sess.title = truncateTitle(titleSrc)
 	}
-	sess.messages = append(sess.messages, StoredMessage{Role: "user", Content: content})
+	userMsg := StoredMessage{Role: "user", Content: content}
+	if len(images) > 0 {
+		userMsg.Images = append([]string(nil), images...)
+	}
+	sess.messages = append(sess.messages, userMsg)
 	sess.lastActive = time.Now()
 	sess.running = true
 	s.persistLocked(sess)
@@ -313,7 +322,11 @@ func (s *ChatService) SendMessage(sessionID string, content string) error {
 
 	// 创建任务（FR-5.2）：一轮对话 = 一个任务
 	if s.tasks != nil {
-		taskID, err := s.tasks.Start(sessionID, truncateTitle(content))
+		taskTitle := content
+		if strings.TrimSpace(taskTitle) == "" && len(images) > 0 {
+			taskTitle = "图片消息"
+		}
+		taskID, err := s.tasks.Start(sessionID, truncateTitle(taskTitle))
 		if err != nil {
 			slog.Warn("创建任务失败（继续执行，仅缺少任务记录）", "err", err)
 		} else {
@@ -688,7 +701,7 @@ func storedFromSchema(msgs []*schema.Message) []StoredMessage {
 		}
 		switch m.Role {
 		case schema.User:
-			out = append(out, StoredMessage{Role: "user", Content: m.Content})
+			out = append(out, StoredMessage{Role: "user", Content: messageText(m)})
 		case schema.Assistant:
 			if m.Content != "" {
 				out = append(out, StoredMessage{Role: "assistant", Content: m.Content})

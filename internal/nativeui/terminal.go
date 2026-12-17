@@ -108,7 +108,7 @@ func (t *terminalState) resetForWorkspace() {
 func (a *App) terminalPage() {
 	t := a.terminal
 	t.ensure()
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(560)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
 			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 			ui.Text("终端").Style(s.FontSize(15), s.FontWeight(s.Bold))

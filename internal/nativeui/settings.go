@@ -212,7 +212,7 @@ func splitCSV(v string) []string {
 
 func (a *App) settingsPage() {
 	s := a.st
-	ui.Column().Style(fillCol, sty.Padding(16), sty.Gap(10)).Children(func() {
+	ui.Column().Style(fillCol, sty.MinWidth(560), sty.Padding(16), sty.Gap(10)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 			ui.Text("设置").Style(sty.FontSize(20), sty.FontWeight(sty.Bold))

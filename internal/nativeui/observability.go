@@ -644,7 +644,7 @@ func (o *observabilityState) loadTraces() {
 func (o *observabilityState) view() {
 	o.ctx.Store(ui.Current())
 	o.ensureLoaded()
-	ui.Column().Style(fillCol, s.Align(s.Stretch), s.Padding(12), s.Gap(8), s.Background(s.Palette.Background)).Children(func() {
+	ui.Column().Style(fillCol, s.MinWidth(820), s.Align(s.Stretch), s.Padding(12), s.Gap(8), s.Background(s.Palette.Background)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(observabilityWindowName).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
 			ui.Segmented(o.viewIdx, "实时协作", "追踪").Label("观测视图")

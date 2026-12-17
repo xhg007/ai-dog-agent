@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,9 @@ import (
 	"ai-dog-agent/internal/telemetry"
 	"ai-dog-agent/internal/workspace"
 )
+
+//go:embed resources/icon.png
+var appIconPNG []byte
 
 func main() {
 	if err := run(); err != nil {
@@ -115,6 +119,7 @@ func run() error {
 		Tasks:         taskSvc,
 		MCP:           mcpSvc,
 		Observability: obsSvc,
+		IconPNG:       appIconPNG,
 	})
 	openObs = appUI.OpenObservabilityWindow
 

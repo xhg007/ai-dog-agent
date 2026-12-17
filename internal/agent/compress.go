@@ -36,7 +36,7 @@ func EstimateTokens(msgs []*schema.Message) int {
 		if m == nil {
 			continue
 		}
-		total += utf8.RuneCountInString(m.Content)/compressCharsPerToken + compressMessageOverhead
+		total += utf8.RuneCountInString(messageText(m))/compressCharsPerToken + compressMessageOverhead
 		total += 16 * len(m.ToolCalls)
 	}
 	return total
@@ -153,7 +153,7 @@ func summarizeHistory(ctx context.Context, cm model.BaseChatModel,
 		if m.Role == schema.Assistant {
 			role = "assistant"
 		}
-		fmt.Fprintf(&sb, "%s: %s\n", role, truncateRunes(m.Content, 1000))
+		fmt.Fprintf(&sb, "%s: %s\n", role, truncateRunes(messageText(m), 1000))
 		if utf8.RuneCountInString(sb.String()) > compressMaxInputChars {
 			break
 		}

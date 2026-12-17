@@ -105,3 +105,46 @@ func TestSearchPaths(t *testing.T) {
 		t.Fatalf("过滤结果不符: %v", got)
 	}
 }
+
+// TestListDir 文件浏览器目录列举：忽略目录跳过、目录优先排序、相对路径拼接与越界拒绝。
+func TestListDir(t *testing.T) {
+	mgr, err := config.NewManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	ws := workspace.New()
+	if err := ws.SetRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join("src", "pkg"), "node_modules"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWorkspaceService(mgr, ws)
+
+	entries, err := svc.ListDir("")
+	if err != nil {
+		t.Fatalf("ListDir 根目录: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Path != "src" || !entries[0].IsDir || entries[1].Path != "README.md" || entries[1].IsDir {
+		t.Fatalf("根目录列举不符（目录优先且跳过 node_modules）: %+v", entries)
+	}
+	sub, err := svc.ListDir("src")
+	if err != nil {
+		t.Fatalf("ListDir src: %v", err)
+	}
+	if len(sub) != 2 || sub[0].Path != "src/pkg" || !sub[0].IsDir || sub[1].Path != "src/main.go" || sub[1].IsDir {
+		t.Fatalf("子目录列举不符: %+v", sub)
+	}
+	if _, err := svc.ListDir("../.."); err == nil {
+		t.Fatal("越界路径应报错")
+	}
+}

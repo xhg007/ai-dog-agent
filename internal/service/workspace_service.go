@@ -2,7 +2,9 @@ package service
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -137,6 +139,45 @@ type PathEntry struct {
 var pickerSkipDirs = map[string]bool{
 	".git": true, "node_modules": true, "dist": true, "vendor": true,
 	"__pycache__": true, ".idea": true, ".vscode": true, "bin": true,
+}
+
+// ListDir 列出工作区某个目录的直接子项（相对路径，/ 分隔；目录在前、按名称排序）。
+// rel 为空或 "." 表示工作区根目录；跳过与 @ 补全一致的忽略目录。
+func (s *WorkspaceService) ListDir(rel string) ([]PathEntry, error) {
+	if !s.ws.IsSet() {
+		return []PathEntry{}, nil
+	}
+	abs, err := s.ws.Resolve(rel)
+	if err != nil {
+		return nil, err
+	}
+	items, err := os.ReadDir(abs)
+	if err != nil {
+		return nil, err
+	}
+	base := strings.Trim(filepath.ToSlash(rel), "/")
+	if base == "." {
+		base = ""
+	}
+	out := make([]PathEntry, 0, len(items))
+	for _, it := range items {
+		name := it.Name()
+		if it.IsDir() && pickerSkipDirs[name] {
+			continue
+		}
+		p := name
+		if base != "" {
+			p = base + "/" + name
+		}
+		out = append(out, PathEntry{Path: p, IsDir: it.IsDir()})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].IsDir != out[j].IsDir {
+			return out[i].IsDir
+		}
+		return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path)
+	})
+	return out, nil
 }
 
 // SearchPaths 在工作区内搜索文件/目录（@ 补全用），返回相对路径（/ 分隔）。
