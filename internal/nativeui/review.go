@@ -3,7 +3,9 @@ package nativeui
 import (
 	"fmt"
 	"os"
+	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,19 +148,159 @@ func parseGitStatus(out string) []fileChange {
 	return res
 }
 
-func gitStatusColor(status string) s.Color {
-	if status == "" {
-		return s.Palette.TextMuted
-	}
-	switch status[0] {
-	case 'M':
-		return s.Palette.Warning
-	case 'A':
-		return s.Palette.Success
-	case 'D':
-		return s.Palette.Danger
+// gitChangeMeta 返回 A/M/D 字母与对应颜色（参考 changes 组件）。
+func gitChangeMeta(status string) (string, s.Color) {
+	switch {
+	case status == "??" || strings.Contains(status, "A"):
+		return "A", s.Palette.Success
+	case strings.Contains(status, "D"):
+		return "D", s.Palette.Danger
 	default:
-		return s.Palette.TextMuted
+		return "M", s.Palette.Warning
+	}
+}
+
+// diffStat 是单个文件的增删行数。
+type diffStat struct {
+	Added   int
+	Removed int
+}
+
+// parseDiffStats 统计 unified diff 中每个文件的增删行数（键为仓库相对路径）。
+func parseDiffStats(diff string) map[string]diffStat {
+	stats := map[string]diffStat{}
+	cur := ""
+	inHunk := false
+	for _, line := range strings.Split(diff, "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			cur = ""
+			inHunk = false
+		case !inHunk && strings.HasPrefix(line, "+++ "):
+			if p := cleanDiffPath(strings.TrimPrefix(line, "+++ ")); p != "" {
+				cur = p
+			}
+		case !inHunk && strings.HasPrefix(line, "--- "):
+			if cur == "" {
+				if p := cleanDiffPath(strings.TrimPrefix(line, "--- ")); p != "" {
+					cur = p
+				}
+			}
+		case strings.HasPrefix(line, "@@"):
+			inHunk = true
+		case !inHunk || cur == "":
+			// 跳过 diff 头部与 hunk 头等非内容行
+		case strings.HasPrefix(line, "+"):
+			st := stats[cur]
+			st.Added++
+			stats[cur] = st
+		case strings.HasPrefix(line, "-"):
+			st := stats[cur]
+			st.Removed++
+			stats[cur] = st
+		}
+	}
+	return stats
+}
+
+// cleanDiffPath 从 ---/+++ 行提取仓库相对路径；/dev/null 返回空。
+func cleanDiffPath(rest string) string {
+	rest = strings.TrimSpace(rest)
+	if i := strings.IndexByte(rest, '\t'); i >= 0 {
+		rest = rest[:i]
+	}
+	rest = strings.Trim(rest, `"`)
+	if rest == "/dev/null" {
+		return ""
+	}
+	rest = strings.TrimPrefix(rest, "a/")
+	rest = strings.TrimPrefix(rest, "b/")
+	return rest
+}
+
+// fileChangeGroup 是审查面板「文件」页的一个目录分组。
+type fileChangeGroup struct {
+	Dir   string
+	Files []fileChange
+}
+
+// groupFileChanges 按目录分组（根目录在前，其余目录按名称排序；组内保持原有顺序）。
+func groupFileChanges(files []fileChange) []fileChangeGroup {
+	byDir := make(map[string][]fileChange)
+	var dirs []string
+	for _, f := range files {
+		dir := path.Dir(f.Path)
+		if dir == "." {
+			dir = ""
+		}
+		if _, ok := byDir[dir]; !ok {
+			dirs = append(dirs, dir)
+		}
+		byDir[dir] = append(byDir[dir], f)
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		if (dirs[i] == "") != (dirs[j] == "") {
+			return dirs[i] == ""
+		}
+		return dirs[i] < dirs[j]
+	})
+	out := make([]fileChangeGroup, 0, len(dirs))
+	for _, d := range dirs {
+		out = append(out, fileChangeGroup{Dir: d, Files: byDir[d]})
+	}
+	return out
+}
+
+// fileChangesView 渲染审查面板「文件」页：汇总行 + 按目录分组 + A/M/D + 增删行数。
+func (r *reviewState) fileChangesView() {
+	files := parseGitStatus(r.status.Get())
+	if len(files) == 0 {
+		ui.Text("工作区干净").Style(smallMuted)
+		return
+	}
+	stats := parseDiffStats(r.diff.Get())
+	added, removed := 0, 0
+	for _, f := range files {
+		st := stats[f.Path]
+		added += st.Added
+		removed += st.Removed
+	}
+	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(fmt.Sprintf("%d 个文件变更", len(files))).Style(s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1))
+		if added > 0 {
+			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(11), s.TextColor(s.Palette.Success))
+		}
+		if removed > 0 {
+			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
+		}
+	})
+	ui.Box().Style(divider)
+	for _, g := range groupFileChanges(files) {
+		if g.Dir != "" {
+			ui.Text(g.Dir+"/").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		}
+		for _, c := range g.Files {
+			c := c
+			st := stats[c.Path]
+			letter, color := gitChangeMeta(c.Status)
+			ui.Row().Style(
+				s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Padding(2, 0, 2, 10),
+			).Children(func() {
+				ui.Text(letter).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(color))
+				ui.Text(path.Base(c.Path)).Style(s.FontSize(12), s.Grow(1)).Tooltip(c.Path)
+				if st.Added > 0 {
+					ui.Text(fmt.Sprintf("+%d", st.Added)).Style(s.FontSize(11), s.TextColor(s.Palette.Success))
+				}
+				if st.Removed > 0 {
+					ui.Text(fmt.Sprintf("−%d", st.Removed)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
+				}
+				ui.Button("回滚").Tooltip("回滚到写前备份（仅对本会话中被修改过的文件有效）").OnClick(func() {
+					r.rollbackPath = c.Path
+					r.rollbackOpen.Set(true)
+				})
+			})
+		}
 	}
 }
 
@@ -233,22 +375,7 @@ func (a *App) reviewPanel() {
 					ui.Text("最近一次已完成任务相对其开始基线的累计变更").Style(smallMuted)
 					ui.Text(td).Selectable().Style(s.FontSize(12))
 				case 2:
-					changes := parseGitStatus(r.status.Get())
-					if len(changes) == 0 {
-						ui.Text("工作区干净").Style(smallMuted)
-						return
-					}
-					for _, c := range changes {
-						c := c
-						ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
-							ui.Text(c.Status).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(gitStatusColor(c.Status)))
-							ui.Text(c.Path).Style(s.FontSize(12), s.Grow(1))
-							ui.Button("回滚").Tooltip("回滚到写前备份（仅对本会话中被修改过的文件有效）").OnClick(func() {
-								r.rollbackPath = c.Path
-								r.rollbackOpen.Set(true)
-							})
-						})
-					}
+					r.fileChangesView()
 				}
 			})
 		})

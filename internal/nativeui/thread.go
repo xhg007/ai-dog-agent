@@ -25,12 +25,28 @@ type uiMsg struct {
 	content *ui.Signal[string]
 	done    *ui.Signal[bool]
 	tool    string
+	input   string // 工具调用入参（JSON 文本）
 	running *ui.Signal[bool]
 	open    *ui.Signal[bool]
 	agent   *eventbus.AgentMessageData
 	images  []string // 用户消息附带的本地图片路径
+	// 工具调用耗时与失败状态（用于 trace 风格卡片；零值表示未知）。
+	startedAt time.Time
+	endedAt   time.Time
+	failed    bool
 	// tcOpen 是正文中文本形式工具调用卡片的展开状态（按调用序号）。
 	tcOpen map[int]*ui.Signal[bool]
+}
+
+// toolElapsed 返回工具调用的耗时（开始与结束都已知时）。
+func (m *uiMsg) toolElapsed() time.Duration {
+	if m.startedAt.IsZero() || m.endedAt.IsZero() {
+		return 0
+	}
+	if d := m.endedAt.Sub(m.startedAt); d > 0 {
+		return d
+	}
+	return 0
 }
 
 // toolCallOpen 返回正文第 idx 个文本工具调用卡片的展开信号（惰性创建）。
@@ -534,12 +550,14 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 			t.setActiveAgent(d.Tool, name, state)
 		}
 		t.appendMsg(&uiMsg{
-			role:    "tool",
-			tool:    d.Tool,
-			content: ui.NewSignal(d.Args),
-			done:    ui.NewSignal(false),
-			running: ui.NewSignal(true),
-			open:    ui.NewSignal(false),
+			role:      "tool",
+			tool:      d.Tool,
+			input:     d.Args,
+			content:   ui.NewSignal(d.Args),
+			done:      ui.NewSignal(false),
+			running:   ui.NewSignal(true),
+			open:      ui.NewSignal(false),
+			startedAt: time.Now(),
 		})
 
 	case eventbus.EvToolResult:
@@ -552,18 +570,22 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 		for i := len(ms) - 1; i >= 0; i-- {
 			m := ms[i]
 			if m.role == "tool" && m.running != nil && m.running.Peek() && m.tool == d.Tool {
-				m.running.Set(false)
+				m.endedAt = time.Now()
 				m.content.Set(d.Content)
+				m.running.Set(false)
 				return
 			}
 		}
+		now := time.Now()
 		t.appendMsg(&uiMsg{
-			role:    "tool",
-			tool:    d.Tool,
-			content: ui.NewSignal(d.Content),
-			done:    ui.NewSignal(true),
-			running: ui.NewSignal(false),
-			open:    ui.NewSignal(false),
+			role:      "tool",
+			tool:      d.Tool,
+			content:   ui.NewSignal(d.Content),
+			done:      ui.NewSignal(true),
+			running:   ui.NewSignal(false),
+			open:      ui.NewSignal(false),
+			startedAt: now,
+			endedAt:   now,
 		})
 
 	case eventbus.EvLLMUsage:
@@ -675,17 +697,20 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 }
 
 func (t *threadState) settleRunningCards() {
+	now := time.Now()
 	for _, m := range t.msgs.Peek() {
 		if m.running == nil || !m.running.Peek() {
 			continue
 		}
-		m.running.Set(false)
+		m.failed = true
+		m.endedAt = now
 		c := m.content.Peek()
 		if c == "" {
 			m.content.Set("（未返回结果）")
 		} else {
 			m.content.Set(c + "\n（未返回结果）")
 		}
+		m.running.Set(false)
 	}
 }
 
@@ -976,11 +1001,14 @@ func (a *App) threadPage() {
 			ui.Show(t.awaiting, func() { t.thinkingRow() })
 			ui.Dynamic(func() {
 				active := a.activeID.Get()
+				var list []pendingApproval
 				for _, p := range a.approvals.Get() {
-					if p.SessionID != active {
-						continue
+					if p.SessionID == active {
+						list = append(list, p)
 					}
-					t.approvalCard(p)
+				}
+				for i, p := range list {
+					t.approvalCard(p, i == len(list)-1)
 				}
 			})
 		})
@@ -1019,23 +1047,10 @@ func (t *threadState) headerView() {
 			ui.Text(t.modelName).Style(smallMuted).Tooltip("当前主模型")
 		})
 		ui.Spacer()
-		ui.Text(func() string { return t.usageText() }).Style(smallMuted)
+		t.contextMeter()
 		ui.Button("审查").Tooltip("显示/隐藏审查面板").OnClick(a.toggleReview)
 		ui.Button("设置").OnClick(a.openSettings)
 	})
-}
-
-func (t *threadState) usageText() string {
-	u := t.usage.Get()
-	c := t.cost.Get()
-	var parts []string
-	if u.TotalTokens > 0 {
-		parts = append(parts, fmt.Sprintf("Tokens %d（入 %d / 出 %d）", u.TotalTokens, u.PromptTokens, u.CompletionTokens))
-	}
-	if c > 0 {
-		parts = append(parts, fmt.Sprintf("成本 ¥%.4f", c))
-	}
-	return strings.Join(parts, " · ")
 }
 
 func (t *threadState) emptyView() {
@@ -1076,7 +1091,7 @@ func (t *threadState) agentActivityView() {
 func (t *threadState) thinkingRow() {
 	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(6, 16)).Children(func() {
 		ui.Text("AI").Style(s.FontSize(12), s.FontWeight(s.Bold))
-		ui.Text("思考中…").Style(mutedText)
+		shimmerText("思考中…")
 	})
 }
 
@@ -1297,46 +1312,32 @@ func (t *threadState) assistantToolCallView(m *uiMsg) {
 // textToolCallCard 渲染一条正文里的文本工具调用卡片（仅展示，不会执行）。
 func (t *threadState) textToolCallCard(m *uiMsg, idx int, tc *textToolCall) {
 	open := m.toolCallOpen(idx)
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-			OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
-			ui.Text("🛠").Style(s.FontSize(12))
-			ui.Text(tc.name).Style(s.FontWeight(s.Bold), s.FontSize(12))
-			ui.Text("文本调用 · 未执行").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			ui.Show(open, func() {
-				ui.Text("▾").Style(smallMuted)
-			}, func() {
-				ui.Text("▸").Style(smallMuted)
-			})
-		})
-		ui.Show(open, func() {
-			ui.ScrollView().Style(s.MaxHeight(260), s.Width(s.Fill)).Children(func() {
-				ui.Text(func() string { return truncateText(tc.arguments, 2000) }).
-					Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			})
-		})
+	traceStep(tracePending, tc.name, "文本调用 · 未执行", open, func() {
+		traceBlock("参数", tc.arguments, false)
 	})
 }
 
 func (t *threadState) toolCard(m *uiMsg) {
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-			OnClick(func() { m.open.Update(func(v bool) bool { return !v }) }).Children(func() {
-			ui.Text(m.tool).Style(s.FontWeight(s.Bold), s.FontSize(12))
-			ui.Show(m.running, func() {
-				ui.Text("执行中").Style(s.FontSize(11), s.TextColor(s.Palette.Warning))
-			})
-			ui.Show(m.open, func() {
-				ui.Text("▾").Style(smallMuted)
-			}, func() {
-				ui.Text("▸").Style(smallMuted)
-			})
-		})
-		ui.Show(m.open, func() {
-			ui.ScrollView().Style(s.MaxHeight(260), s.Width(s.Fill)).Children(func() {
-				ui.Text(func() string { return truncateText(m.content.Get(), 2000) }).
-					Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			})
+	ui.Dynamic(func() {
+		running := m.running != nil && m.running.Get()
+		status := traceDone
+		switch {
+		case running:
+			status = traceRunning
+		case m.failed:
+			status = traceFailed
+		}
+		detail := traceInputSummary(m.input)
+		if running {
+			detail = joinDetail(detail, "执行中")
+		} else if d := m.toolElapsed(); d > 0 {
+			detail = joinDetail(detail, formatElapsed(d))
+		}
+		traceStep(status, m.tool, detail, m.open, func() {
+			traceBlock("输入", m.input, false)
+			if !running {
+				traceBlock("输出", m.content.Get(), m.failed)
+			}
 		})
 	})
 }
@@ -1357,36 +1358,37 @@ func (t *threadState) agentCard(m *uiMsg) {
 	if to == "" {
 		to = "agent"
 	}
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-			OnClick(func() { m.open.Update(func(v bool) bool { return !v }) }).Children(func() {
-			ui.Text("💬").Style(s.FontSize(12))
-			ui.Text(from+" → "+to).Style(s.FontSize(12), s.FontWeight(s.Bold))
-			if am.Depth > 1 {
-				ui.Text(fmt.Sprintf("#%d", am.Depth)).Style(smallMuted)
-			}
-			if am.Error != "" {
-				ui.Text("失败").Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
-			}
-		})
-		ui.Show(m.open, func() {
-			ui.Text("请求").Style(smallMuted)
-			ui.Text(am.Content).Selectable().Style(s.FontSize(12))
-			if am.Reply != "" {
-				ui.Text("回复").Style(smallMuted)
-				ui.Text(am.Reply).Selectable().Style(s.FontSize(12))
-			}
-			if am.Error != "" {
-				ui.Text(am.Error).Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-			}
-		})
+	status := traceDone
+	if am.Error != "" {
+		status = traceFailed
+	}
+	detail := ""
+	if am.Depth > 1 {
+		detail = fmt.Sprintf("#%d", am.Depth)
+	}
+	traceStep(status, from+" → "+to, detail, m.open, func() {
+		traceBlock("请求", am.Content, false)
+		traceBlock("回复", am.Reply, false)
+		traceBlock("错误", am.Error, true)
 	})
 }
 
-func (t *threadState) approvalCard(p pendingApproval) {
+func (t *threadState) approvalCard(p pendingApproval, top bool) {
 	busy := ui.NewSignal(false)
 	errMsg := ui.NewSignal("")
-	ui.Column().Style(cardStyle, s.Padding(12), s.Gap(8)).Children(func() {
+	// 最新一张审批卡片响应 Enter 允许 / Esc 拒绝（参考 confirm 组件）。
+	// 输入框聚焦时按键由输入框先消费（Enter 发送消息），不会误触发审批。
+	if top {
+		ui.Shortcut(0, ui.KeyEnter, func() {
+			t.decideApproval(p.ID, true, false, busy, errMsg)
+		})
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			t.decideApproval(p.ID, false, false, busy, errMsg)
+		})
+	}
+	ui.Column().Style(cardStyle, s.Padding(12), s.Gap(8),
+		s.BorderColor(s.Palette.Accent.Alpha(0.6)),
+	).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Badge("需要审批").Style(s.TextColor(s.Palette.Warning))
 			ui.Text(p.Tool).Style(s.FontSize(12), s.FontWeight(s.Bold))
@@ -1399,14 +1401,19 @@ func (t *threadState) approvalCard(p pendingApproval) {
 			ui.Text(p.Preview).Selectable().Style(s.FontSize(12))
 		})
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.PrimaryButton("批准").Disabled(busy).OnClick(func() {
-				t.decideApproval(p.ID, true, false, busy, errMsg)
+			if top {
+				ui.Text("Enter 允许 · Esc 拒绝").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1))
+			} else {
+				ui.Spacer()
+			}
+			ui.Button("拒绝").Disabled(busy).OnClick(func() {
+				t.decideApproval(p.ID, false, false, busy, errMsg)
 			})
 			ui.Button("批准并记住").Disabled(busy).OnClick(func() {
 				t.decideApproval(p.ID, true, true, busy, errMsg)
 			})
-			ui.Button("拒绝").Disabled(busy).OnClick(func() {
-				t.decideApproval(p.ID, false, false, busy, errMsg)
+			ui.PrimaryButton("批准").Disabled(busy).OnClick(func() {
+				t.decideApproval(p.ID, true, false, busy, errMsg)
 			})
 			ui.Show(busy, func() {
 				ui.Text("提交中…").Style(smallMuted)
