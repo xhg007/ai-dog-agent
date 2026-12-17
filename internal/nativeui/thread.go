@@ -26,6 +26,21 @@ type uiMsg struct {
 	running *ui.Signal[bool]
 	open    *ui.Signal[bool]
 	agent   *eventbus.AgentMessageData
+	// tcOpen 是正文中文本形式工具调用卡片的展开状态（按调用序号）。
+	tcOpen map[int]*ui.Signal[bool]
+}
+
+// toolCallOpen 返回正文第 idx 个文本工具调用卡片的展开信号（惰性创建）。
+func (m *uiMsg) toolCallOpen(idx int) *ui.Signal[bool] {
+	if m.tcOpen == nil {
+		m.tcOpen = map[int]*ui.Signal[bool]{}
+	}
+	sig, ok := m.tcOpen[idx]
+	if !ok {
+		sig = ui.NewSignal(false)
+		m.tcOpen[idx] = sig
+	}
+	return sig
 }
 
 type usageInfo struct {
@@ -991,7 +1006,11 @@ func (t *threadState) messageRow(m *uiMsg) {
 	switch m.role {
 	case "assistant":
 		ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
-			markdown.Stream(m.content, m.done, &t.md)
+			ui.Show(func() bool { return strings.Contains(m.content.Get(), textToolOpenTag) }, func() {
+				ui.Dynamic(func() { t.assistantToolCallView(m) })
+			}, func() {
+				markdown.Stream(m.content, m.done, &t.md)
+			})
 			ui.Show(m.done, func() {
 				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6)).Children(func() {
 					ui.Button("复制").Tooltip("复制回复").OnClick(func() {
@@ -1020,6 +1039,190 @@ func (t *threadState) messageRow(m *uiMsg) {
 	default:
 		ui.Text(m.content).Selectable()
 	}
+}
+
+const (
+	textToolOpenTag  = "<tool_call>"
+	textToolCloseTag = "</tool_call>"
+)
+
+// assistantPart 是助手正文解析后的一段：普通 Markdown 文本或文本形式的工具调用。
+type assistantPart struct {
+	text string
+	tool *textToolCall
+}
+
+// textToolCall 是模型直接写在正文里的工具调用（不是 OpenAI 原生 tool_calls）。
+type textToolCall struct {
+	name      string
+	arguments string // 格式化后的参数 JSON（用于展示）
+}
+
+// splitAssistantText 把助手正文按 <tool_call>…</tool_call> 拆成文本段与工具调用段。
+// 围栏代码块中的标签、未闭合标签以及不合法 JSON 都按普通文本保留，避免误解析。
+func splitAssistantText(content string) []assistantPart {
+	if !strings.Contains(content, textToolOpenTag) {
+		return []assistantPart{{text: content}}
+	}
+	fences := fencedRanges(content)
+	pos, textStart := 0, 0
+	var parts []assistantPart
+	for {
+		i := strings.Index(content[pos:], textToolOpenTag)
+		if i < 0 {
+			break
+		}
+		openAt := pos + i
+		if inRanges(fences, openAt) {
+			pos = openAt + len(textToolOpenTag)
+			continue
+		}
+		afterOpen := openAt + len(textToolOpenTag)
+		j := strings.Index(content[afterOpen:], textToolCloseTag)
+		if j < 0 {
+			// 未闭合：剩余内容原样保留为文本
+			break
+		}
+		closeAt := afterOpen + j
+		if inRanges(fences, closeAt) {
+			pos = afterOpen
+			continue
+		}
+		tc, ok := parseTextToolCall(content[afterOpen:closeAt])
+		if !ok {
+			pos = afterOpen
+			continue
+		}
+		if openAt > textStart {
+			parts = append(parts, assistantPart{text: content[textStart:openAt]})
+		}
+		parts = append(parts, assistantPart{tool: tc})
+		pos = closeAt + len(textToolCloseTag)
+		textStart = pos
+	}
+	if textStart < len(content) {
+		parts = append(parts, assistantPart{text: content[textStart:]})
+	}
+	if len(parts) == 0 {
+		parts = append(parts, assistantPart{text: content})
+	}
+	return parts
+}
+
+// parseTextToolCall 解析工具调用标签内的 JSON（name + arguments）。
+func parseTextToolCall(body string) (*textToolCall, bool) {
+	var raw struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &raw); err != nil {
+		return nil, false
+	}
+	name := strings.TrimSpace(raw.Name)
+	if name == "" {
+		return nil, false
+	}
+	args := "{}"
+	if len(raw.Arguments) > 0 && string(raw.Arguments) != "null" {
+		var v any
+		if err := json.Unmarshal(raw.Arguments, &v); err == nil {
+			if s, ok := v.(string); ok {
+				var inner any
+				if json.Unmarshal([]byte(s), &inner) == nil {
+					v = inner
+				}
+			}
+			if b, err := json.MarshalIndent(v, "", "  "); err == nil {
+				args = string(b)
+			}
+		} else {
+			args = strings.TrimSpace(string(raw.Arguments))
+		}
+	}
+	return &textToolCall{name: name, arguments: args}, true
+}
+
+// fencedRanges 返回 Markdown 围栏代码块（``` 或 ~~~）所在的行范围 [start, end)。
+func fencedRanges(s string) [][2]int {
+	var ranges [][2]int
+	off := 0
+	open := false
+	start := 0
+	for off < len(s) {
+		nl := strings.IndexByte(s[off:], '\n')
+		lineEnd := len(s)
+		if nl >= 0 {
+			lineEnd = off + nl
+		}
+		trimmed := strings.TrimLeft(s[off:lineEnd], " \t")
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			if open {
+				open = false
+				ranges = append(ranges, [2]int{start, lineEnd})
+			} else {
+				open = true
+				start = off
+			}
+		}
+		if nl < 0 {
+			break
+		}
+		off = lineEnd + 1
+	}
+	if open {
+		ranges = append(ranges, [2]int{start, len(s)})
+	}
+	return ranges
+}
+
+func inRanges(ranges [][2]int, pos int) bool {
+	for _, r := range ranges {
+		if pos >= r[0] && pos < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// assistantToolCallView 渲染含文本形式工具调用的助手正文：文本走 Markdown，调用渲染为折叠卡片。
+func (t *threadState) assistantToolCallView(m *uiMsg) {
+	parts := splitAssistantText(m.content.Get())
+	idx := 0
+	for _, p := range parts {
+		if p.tool != nil {
+			t.textToolCallCard(m, idx, p.tool)
+			idx++
+			continue
+		}
+		if strings.TrimSpace(p.text) == "" {
+			continue
+		}
+		markdown.View(p.text, &t.md)
+	}
+}
+
+// textToolCallCard 渲染一条正文里的文本工具调用卡片（仅展示，不会执行）。
+func (t *threadState) textToolCallCard(m *uiMsg, idx int, tc *textToolCall) {
+	open := m.toolCallOpen(idx)
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+			OnClick(func() { open.Update(func(v bool) bool { return !v }) }).Children(func() {
+			ui.Text("🛠").Style(s.FontSize(12))
+			ui.Text(tc.name).Style(s.FontWeight(s.Bold), s.FontSize(12))
+			ui.Text("文本调用 · 未执行").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Show(open, func() {
+				ui.Text("▾").Style(smallMuted)
+			}, func() {
+				ui.Text("▸").Style(smallMuted)
+			})
+		})
+		ui.Show(open, func() {
+			ui.ScrollView().Style(s.MaxHeight(260), s.Width(s.Fill)).Children(func() {
+				ui.Text(func() string { return truncateText(tc.arguments, 2000) }).
+					Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			})
+		})
+	})
 }
 
 func (t *threadState) toolCard(m *uiMsg) {
