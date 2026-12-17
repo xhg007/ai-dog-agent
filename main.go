@@ -12,6 +12,10 @@ import (
 
 	"github.com/egoist/mygo"
 
+	// 导入 MyGo 自带的简体中文翻译：设置语言为 zh-Hans 后，
+	// 框架内置文案（右键菜单的剪切/复制/粘贴/全选等）才显示中文。
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+
 	"ai-dog-agent/internal/agent"
 	"ai-dog-agent/internal/approval"
 	"ai-dog-agent/internal/config"
@@ -39,6 +43,10 @@ func main() {
 // run 装配并启动应用。错误通过返回值上抛，而不是在各处 log.Fatal：
 // log.Fatal 内部是 os.Exit，会跳过 defer，导致统计库与 MCP 子进程未正常关闭。
 func run() error {
+	// 声明应用语言为简体中文：界面文案均为中文，同时让 MyGo 内置控件、
+	// 菜单与右键菜单（剪切/复制/粘贴/全选等）跟随显示中文而非默认英文。
+	mygo.App.SetLanguages("zh-Hans")
+
 	cfgMgr, err := config.NewManager()
 	if err != nil {
 		return fmt.Errorf("初始化配置失败: %w", err)
