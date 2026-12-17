@@ -222,7 +222,7 @@ func (a *App) settingsPage() {
 			ui.Spacer()
 			ui.Button("← 返回对话").OnClick(a.requestCloseSettings)
 		})
-		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量", "外观").Label("设置分区")
+		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量", "外观", "帮助").Label("设置分区")
 		// 切换分区或重新打开设置页时重建滚动视图，回到顶部。
 		ui.DynamicOn(func() string {
 			return fmt.Sprintf("%d:%d", s.tab.Get(), s.scrollReset.Get())
@@ -248,6 +248,8 @@ func (a *App) settingsPage() {
 						s.usageTab()
 					case 7:
 						s.appearanceTab()
+					case 8:
+						s.helpTab()
 					}
 					if e := s.errorMsg.Get(); e != "" {
 						ui.Text("保存失败："+e).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
@@ -257,7 +259,7 @@ func (a *App) settingsPage() {
 		})
 		ui.Show(func() bool {
 			t := s.tab.Get()
-			return t != 6 && t != 7
+			return t != 6 && t != 7 && t != 8
 		}, func() {
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text(func() string {
@@ -293,7 +295,6 @@ func (s *settingsState) modelsTab() {
 				s.bump()
 			})
 		})
-		ui.Text("一个供应商只需填写一次 Base URL / API Key，其下可挂多个模型；「检测模型」会请求供应商的 /models 接口，勾选后批量添加。").Style(smallMuted)
 
 		providers := s.cfg.Providers
 		if len(providers) == 0 {
@@ -314,7 +315,6 @@ func (s *settingsState) modelsTab() {
 		if hasLegacy {
 			ui.Column().Style(cardStyle, sty.Padding(12), sty.Gap(8)).Children(func() {
 				ui.Text("未归属供应商的模型").Style(sty.FontWeight(sty.Bold))
-				ui.Text("旧式独立模型（自带 Base URL / API Key），建议归入某个供应商。").Style(smallMuted)
 				for mi := range s.cfg.Models {
 					if s.cfg.Models[mi].ProviderID != "" {
 						continue
@@ -325,7 +325,6 @@ func (s *settingsState) modelsTab() {
 			})
 		}
 		ui.Text("配置文件：" + s.configDir).Style(smallMuted)
-		ui.Text("点击「设为当前」会立即切换当前模型；其它字段修改需点右下角「保存」。保存后对当前会话下一轮生效；超时 0 表示默认 300s。").Style(smallMuted)
 	})
 }
 
@@ -737,7 +736,6 @@ func (s *settingsState) skillsTab() {
 				s.bump()
 			})
 		})
-		ui.Text("启用的 Skill 会追加到主 Agent 的动态上下文尾部（不破坏提示词缓存前缀）；保存后对当前会话下一轮生效。").Style(smallMuted)
 		s.skillsEditor(&s.cfg.Skills)
 	})
 }
@@ -840,7 +838,6 @@ func (s *settingsState) mcpTab() {
 				s.bump()
 			})
 		})
-		ui.Text("支持 stdio 与 HTTP/SSE 远程连接。已启用 Server 在新建会话或配置变更后连接，工具以 mcp_<server>_<tool> 暴露给主 Agent；默认每次调用需审批（可「批准并记住」）。「只读工具免审批」仅对服务器声明 readOnlyHint=true 的工具跳过审批，默认关闭——该注解来自服务器，不可完全信任。").Style(smallMuted)
 		s.mcpEditor(&s.cfg.MCPServers)
 	})
 }
@@ -967,7 +964,6 @@ func (s *settingsState) testMCP(sc config.MCPServerConfig, loadSig *ui.Signal[bo
 func (s *settingsState) projectTab() {
 	ui.Column().Style(sty.Gap(10)).Children(func() {
 		ui.Text("项目设置").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("项目级配置来自 " + s.agentDir + "；加载前需确认信任，高危配置会被自动拉黑。保存后下次构建 Agent 时生效。").Style(smallMuted)
 		s.projectTrustSection()
 		s.projectAgentsSection()
 
@@ -1002,7 +998,6 @@ func (s *settingsState) projectTab() {
 		ui.Show(func() bool { return s.projectMsg.Get() != "" }, func() {
 			ui.Text(s.projectMsg).Style(smallMuted)
 		})
-		ui.Text("保存会一并提交项目配置、work agent 定义与全局「自动优化 Agent」开关（分别写入 .aidog 与全局配置）。").Style(smallMuted)
 	})
 }
 
@@ -1098,10 +1093,8 @@ func (s *settingsState) projectAgentsSection() {
 			ui.Text("未设置工作区，请先在左侧「项目」选择目录。").Style(smallMuted)
 		}
 		ui.Text("目录：" + s.agentDir).Style(smallMuted)
-		ui.Text("每个 Agent 对应 .aidog/agents 下的一个 .yml 文件：agent_id（自动生成固化，唯一不变）/ name / description / system_prompt / model / tools / skills / mcp_servers / max_turns / budget / context。").Style(smallMuted)
 		formRow("自动优化 Agent", func() {
 			s.boolField(s.cfg.AgentSmithAuto, func(v bool) { s.cfg.AgentSmithAuto = v })
-			ui.Text("任务失败/取消后自动运行 agent-smith（写配置仍需审批）").Style(smallMuted)
 		})
 		if len(s.agents) == 0 {
 			ui.Text("暂无项目 Agent，点击右上角「添加 Agent」创建。").Style(smallMuted)
@@ -1420,7 +1413,6 @@ func (s *settingsState) projectMainEditor() {
 func (s *settingsState) securityTab() {
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Text("Shell 白名单").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("run_shell 白名单内的命令免审批直接执行；白名单外命令需用户批准。其他语言（如 node / python / cargo / mvn）把对应构建、测试命令加入白名单即可免审批，未加入则逐次审批。go 仅放行 build/test/vet/fmt/version；git 仅放行 status/diff/log/show 与 branch 的列分支形式（如 branch -a），branch -D/-m、push/commit/reset 等写操作一律需审批（不受白名单影响）。保存后对当前会话下一轮生效。").Style(smallMuted)
 		if len(s.cfg.ShellWhitelist) == 0 {
 			ui.Text("白名单为空：所有 run_shell 命令都需审批。").Style(smallMuted)
 		}
@@ -1488,7 +1480,6 @@ func (s *settingsState) telemetryTab() {
 	mode := telemetryModeOf(s.cfg.Telemetry)
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Text("可观测性").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("LLM 调用与工具执行会生成 span。可写入本地 SQLite（spans 表）留存，或通过 OTLP/HTTP 导出到 collector；也可以关闭。修改后需重启应用生效。").Style(smallMuted)
 		formRow("输出方式", func() {
 			labels := []string{"关闭", "写入 SQLite（本地）", "导出到 OTLP/HTTP"}
 			cur := "关闭"
@@ -1536,7 +1527,6 @@ func (s *settingsState) appearanceTab() {
 	a := s.app
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Text("外观").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("主题切换立即生效并保存到界面偏好；窗口材质需要桌面环境支持（Windows 11 Mica/Acrylic、macOS 材质、Linux 无），部分平台上从「关闭」切换到材质需重启应用生效。").Style(smallMuted)
 		formRow("主题", func() {
 			labels := []string{"深色", "浅色", "跟随系统"}
 			values := []string{"dark", "light", "system"}
@@ -1589,7 +1579,6 @@ func (s *settingsState) appearanceTab() {
 				s.bump()
 			})
 		})
-		ui.Text("当前界面为原生 GPU 绘制，窗口材质启用时主内容区背景变透明以透出系统模糊材质；未启用时使用主题背景色。").Style(smallMuted)
 	})
 }
 
@@ -1612,7 +1601,6 @@ func (s *settingsState) usageTab() {
 	}
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Text("Token 用量（近 30 天）").Style(sty.FontSize(16), sty.FontWeight(sty.Bold))
-		ui.Text("每次 LLM 调用的输入/输出 tokens 与成本（元/1M tokens 单价折算）按日汇总。成本随模型设置中的单价实时折算，历史记录不改写。").Style(smallMuted)
 		ui.Show(func() bool { return s.usageErr.Get() != "" }, func() {
 			ui.Text(s.usageErr).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
 		})
