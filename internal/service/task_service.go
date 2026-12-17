@@ -5,8 +5,8 @@ import (
 	"ai-dog-agent/internal/task"
 )
 
-// TaskService 任务查询与统计 RPC（M5 FR-5.2/5.4，前端任务面板与用量 Tab）。
-// 返回具体类型而非 any，让 Wails 生成的 TS binding 强类型可用。
+// TaskService 任务查询与统计 RPC（M5 FR-5.2/5.4，原生 UI 任务面板与用量页）。
+// 返回具体类型而非 any，让界面层直接使用强类型。
 type TaskService struct {
 	tasks *task.Manager
 }

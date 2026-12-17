@@ -2,14 +2,14 @@ package main
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
 	"path/filepath"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/egoist/mygo"
 
 	"ai-dog-agent/internal/agent"
 	"ai-dog-agent/internal/approval"
@@ -17,15 +17,13 @@ import (
 	"ai-dog-agent/internal/eventbus"
 	"ai-dog-agent/internal/logging"
 	"ai-dog-agent/internal/mcp"
+	"ai-dog-agent/internal/nativeui"
 	"ai-dog-agent/internal/service"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
 	"ai-dog-agent/internal/telemetry"
 	"ai-dog-agent/internal/workspace"
 )
-
-//go:embed all:frontend/dist
-var assets embed.FS
 
 func main() {
 	if err := run(); err != nil {
@@ -99,55 +97,33 @@ func run() error {
 	apprSvc := service.NewApprovalService(apprMgr, wsMgr, backupRoot)
 	mcpSvc := service.NewMCPService(wsMgr, mcpMgr)
 	taskSvc := service.NewTaskService(taskMgr)
-	// 观测台：独立窗口 + 初始快照；实时事件由 agent:event 广播到所有窗口。
-	// app 在 application.New 之后才存在，用闭包延迟取。
-	var app *application.App
-	obsSvc := service.NewObservabilityService(chatSvc, taskMgr, statDB, func() *application.App { return app })
-
-	app = application.New(application.Options{
-		Name:        "ai-dog-agent",
-		Description: "桌面端多 Agent 编码开发助手",
-		Services: []application.Service{
-			application.NewService(cfgSvc),
-			application.NewService(wsSvc),
-			application.NewService(apprSvc),
-			application.NewService(taskSvc),
-			application.NewService(mcpSvc),
-			application.NewService(chatSvc),
-			application.NewService(obsSvc),
-		},
-		Assets: application.AssetOptions{
-			Handler: application.AssetFileServerFS(assets),
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-	})
-	bus.SetApp(app)
-
-	// 注册自定义事件，供绑定生成器生成强类型 TS API。
-	application.RegisterEvent[eventbus.Event](eventbus.EventName)
-
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "ai-dog-agent",
-		Width:     1400,
-		Height:    900,
-		MinWidth:  900,
-		MinHeight: 600,
-		// 无边框窗口：标题栏由前端 TitleBar 组件提供
-		//（拖拽区 --wails-draggable + 最小化/最大化/关闭按钮走 @wailsio/runtime Window API）
-		Frameless: true,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 50,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
-		BackgroundColour: application.NewRGB(13, 17, 23),
-		URL:              "/",
+	// 观测窗口由原生 UI 层创建/聚焦；通过闭包注入，避免服务层依赖 UI 实现。
+	var openObs func() error
+	obsSvc := service.NewObservabilityService(chatSvc, taskMgr, statDB, func() error {
+		if openObs == nil {
+			return errors.New("应用尚未就绪")
+		}
+		return openObs()
 	})
 
+	appUI := nativeui.New(nativeui.Deps{
+		Bus:           bus,
+		Chats:         chatSvc,
+		Config:        cfgSvc,
+		Workspace:     wsSvc,
+		Approval:      apprSvc,
+		Tasks:         taskSvc,
+		MCP:           mcpSvc,
+		Observability: obsSvc,
+	})
+	openObs = appUI.OpenObservabilityWindow
+
+	mygo.Theme.SetSource(mygo.ThemeDark)
+	mygo.App.WhenReady(func() {
+		appUI.Start()
+	})
 	slog.Info("ai-dog-agent 启动")
-	return app.Run()
+	return mygo.App.Run()
 }
 
 // duckSpanSink 把 telemetry.SpanData 写入 DuckDB spans 表。

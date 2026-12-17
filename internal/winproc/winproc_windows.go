@@ -13,7 +13,7 @@ import (
 const createNoWindow = 0x08000000
 
 // HideConsole 让命令及其子进程在无可见控制台窗口的情况下运行。
-// GUI 进程（Wails）本身没有控制台，不设置该标志时 git.exe 等会新开黑框。
+// GUI 进程本身没有控制台，不设置该标志时 git.exe 等会新开黑框。
 // 对已有 SysProcAttr 的调用方只合并 CreationFlags，不覆盖其它字段。
 func HideConsole(cmd *exec.Cmd) {
 	if cmd == nil {

@@ -1,5 +1,5 @@
 // Package approval 审批管理器：写操作等高风险动作需用户批准。
-// 工具调用方 Request 阻塞等待；前端通过 Wails Service Decide 决策。
+// 工具调用方 Request 阻塞等待；原生 UI 通过 Service.Decide 决策。
 // 支持按会话记住同路径的批准（同一路径本会话内不再询问）。
 package approval
 
@@ -194,7 +194,7 @@ func (m *Manager) ForgetSession(sessionID string) {
 	m.mu.Unlock()
 }
 
-// Decide 用户决策（Wails Service 调用）。
+// Decide 用户决策（界面服务调用）。
 func (m *Manager) Decide(id string, approved, remember bool) error {
 	m.mu.Lock()
 	pr, ok := m.pending[id]

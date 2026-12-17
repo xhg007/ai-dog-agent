@@ -30,7 +30,7 @@ import (
 	"ai-dog-agent/internal/workspace"
 )
 
-// ChatService 会话服务（Wails Service）。
+// ChatService 会话服务。
 // 每个会话持有一个独立的 ADK ChatModelAgent 实例：Agent 内部维护会话历史，
 // 即「独立上下文」的最小实现；子 Agent 的独立上下文机制在后续里程碑复用同一路径。
 type ChatService struct {

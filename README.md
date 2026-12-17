@@ -2,7 +2,7 @@
 
 桌面端多 Agent 编码开发助手（Windows 优先）。
 
-- **GUI**：Wails3 + React + TypeScript
+- **GUI**：MyGo 原生 UI（纯 Go，GPU 绘制，无 HTML/JS/WebView）
 - **Agent 内核**：Eino（ADK 多 Agent 编排 / Graph 工作流）
 - **模型**：OpenAI 兼容协议自填（DeepSeek / Qwen / GLM / OpenAI 通用）
 - **工具协议**：MCP Go SDK（stdio / HTTP / SSE）
@@ -40,33 +40,33 @@ DuckDB 使用**动态库模式**（`-tags=duckdb_use_lib`），以便加载 vss 
 - `libs/duckdb-shared-libs-linux-amd64/`：`libduckdb.so` + 头文件
 - `libs/duckdb-shared-libs-osx-amd64/`：`libduckdb.dylib` + 头文件
 
+界面是 **MyGo 原生 UI**（`internal/nativeui`，纯 Go 在 GPU 上绘制，不加载 HTML/JS/WebView）：
+主窗口 + 独立的观测台窗口；配置见 `mygo.json`，图标为 `resources/icon.png`；
+MyGo CLI 以 Go tool 方式固定在 `go.mod`（`go tool mygo`），无需 Node/Bun 前端工具链。
+
 开发与构建：
 
 ```powershell
-.\run-dev.ps1        # Windows 开发
-.\build-windows.ps1  # Windows 构建
+.\run-dev.ps1        # Windows 开发（go tool mygo dev）
+.\build-windows.ps1  # Windows 构建（go tool mygo build -skip-installer）
 ```
-
-更换应用图标（支持多套 logo）：
-
-```powershell
-.\convert-logo.ps1 -Svg logo.svg
-```
-
-脚本会把 SVG 渲染为 `build/appicon.png`，再通过 wails3 CLI 生成
-`build/windows/icon.ico`、`build/darwin/icons.icns` 与 `wails_windows_amd64.syso`，
-并同步 `frontend/public/logo.svg`（应用内 logo 与 favicon）；旧图标自动备份到
-`.icon-backups/`，可用 `-Svg` 指定其他 SVG、`-NoBackup` 跳过备份。
 
 ```bash
 ./run-dev.sh         # Linux/macOS 开发
 ./build.sh           # Linux/macOS 构建
 ```
 
-`wails3 build` 的 Taskfile 已按平台设置 `CGO_CFLAGS` / `CGO_LDFLAGS` / `EXTRA_TAGS`，
-并把 DuckDB 共享库复制到 `bin/`（macOS 同时复制进 `.app/Contents/MacOS`）。
-运行可执行文件时共享库必须在同目录（或启动前已在 PATH / `LD_LIBRARY_PATH` /
-`DYLD_LIBRARY_PATH` 中）。
+构建脚本会设置 `CGO_ENABLED=1`、`CGO_CFLAGS` / `CGO_LDFLAGS`、`GOFLAGS=-tags=duckdb_use_lib`，
+并把 DuckDB 共享库复制到 `resources/<platform-arch>/`（MyGo 会把平台资源放到可执行文件同目录；
+Windows 下加载器要求 `duckdb.dll` 与 exe 同目录）。`mygo build` 输出到 `build/<os>-<arch>/`。
+
+更换应用图标（需 ImageMagick）：
+
+```powershell
+.\convert-logo.ps1 -Svg logo.svg
+```
+
+脚本会把 SVG 渲染为 `resources/icon.png`（1024×1024），MyGo 构建时据此生成各平台图标。
 
 运行 Go 命令同样要带 `duckdb_use_lib` 标签（已配置 `GOFLAGS` 时可直接运行）；
 否则显式加标签，并设置与构建相同的 CGO 环境：

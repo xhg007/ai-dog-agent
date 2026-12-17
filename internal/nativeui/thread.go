@@ -1,0 +1,1167 @@
+package nativeui
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"ai-dog-agent/internal/agent"
+	"ai-dog-agent/internal/config"
+	"ai-dog-agent/internal/eventbus"
+)
+
+// uiMsg 是对话区的一条消息；流式文本与展开状态放在各自信号里，只重绘变化的行。
+type uiMsg struct {
+	id      int
+	role    string // user | assistant | error | tool | system | agent
+	content *ui.Signal[string]
+	done    *ui.Signal[bool]
+	tool    string
+	running *ui.Signal[bool]
+	open    *ui.Signal[bool]
+	agent   *eventbus.AgentMessageData
+}
+
+type usageInfo struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+}
+
+type agentActivity struct {
+	Key   string
+	Name  string
+	State string
+}
+
+type slashCommand struct {
+	Name   string
+	Desc   string
+	Kind   string // action | insert
+	Action string // help | new | settings | stop | agents
+	Text   string
+}
+
+var slashCommands = []slashCommand{
+	{Name: "help", Desc: "显示命令与快捷键帮助", Kind: "action", Action: "help"},
+	{Name: "new", Desc: "新建会话", Kind: "action", Action: "new"},
+	{Name: "clear", Desc: "清空当前对话（新建会话）", Kind: "action", Action: "new"},
+	{Name: "settings", Desc: "打开设置", Kind: "action", Action: "settings"},
+	{Name: "stop", Desc: "中断当前运行", Kind: "action", Action: "stop"},
+	{Name: "explore", Desc: "分析当前项目结构", Kind: "insert", Text: "请分析一下当前项目的结构、依赖、入口与关键模块。"},
+	{Name: "fix", Desc: "运行验证并自动修复", Kind: "insert", Text: "请运行项目验证；如果失败，用 run_fix_loop 自动修复并重测。"},
+	{Name: "review", Desc: "审查工作区未提交变更", Kind: "insert", Text: "请审查当前工作区的未提交变更，指出风险和需要修改的地方。"},
+	{Name: "agents", Desc: "自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）", Kind: "action", Action: "agents"},
+}
+
+const helpText = `可用命令：
+  /help      显示本帮助
+  /new       新建会话
+  /clear     清空当前对话（新建会话）
+  /settings  打开设置
+  /stop      中断当前运行
+  /explore   分析当前项目结构
+  /fix       运行验证并自动修复
+  /review    审查工作区未提交变更
+  /agents    自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）
+
+输入 @ 可引用工作区文件或目录；输入 / 可执行命令。`
+
+type pickerItem struct {
+	Path    string
+	IsDir   bool
+	Label   string
+	Desc    string
+	Command *slashCommand
+}
+
+// threadState 当前活动会话的对话页状态。
+type threadState struct {
+	app *App
+	id  string
+
+	msgs         *ui.Signal[[]*uiMsg]
+	input        *ui.Signal[string]
+	running      *ui.Signal[bool]
+	awaiting     *ui.Signal[bool]
+	streaming    *ui.Signal[bool]
+	usage        *ui.Signal[usageInfo]
+	cost         *ui.Signal[float64]
+	modelName    *ui.Signal[string]
+	modelChoice  *ui.Signal[string]
+	activeModel  *ui.Signal[string]
+	models       *ui.Signal[[]config.ModelConfig]
+	agentID      *ui.Signal[string]
+	threadTitle  *ui.Signal[string]
+	activeAgents *ui.Signal[[]agentActivity]
+	picker       *ui.Signal[[]pickerItem]
+	pickerKind   *ui.Signal[string]
+	pickerIndex  *ui.Signal[int]
+
+	nextID      int
+	list        *ui.ListElement[*uiMsg, int]
+	inputEl     *ui.TextAreaElement
+	md          markdown.Options
+	pickerStart int
+	pickerQuery string
+}
+
+func newThreadState(a *App) *threadState {
+	t := &threadState{
+		app:          a,
+		msgs:         ui.NewSignalFunc[[]*uiMsg](nil, nil),
+		input:        ui.NewSignal(""),
+		running:      ui.NewSignal(false),
+		awaiting:     ui.NewSignal(false),
+		streaming:    ui.NewSignal(false),
+		usage:        ui.NewSignal(usageInfo{}),
+		cost:         ui.NewSignal(0.0),
+		modelName:    ui.NewSignal(""),
+		modelChoice:  ui.NewSignal(""),
+		activeModel:  ui.NewSignal(""),
+		models:       ui.NewSignalFunc[[]config.ModelConfig](nil, nil),
+		agentID:      ui.NewSignal(""),
+		threadTitle:  ui.NewSignal(""),
+		activeAgents: ui.NewSignalFunc[[]agentActivity](nil, nil),
+		picker:       ui.NewSignalFunc[[]pickerItem](nil, nil),
+		pickerKind:   ui.NewSignal(""),
+		pickerIndex:  ui.NewSignal(0),
+	}
+	t.md.PreserveLineBreaks = true
+	return t
+}
+
+// refreshModels 从配置重新载入模型列表与当前激活模型。
+func (t *threadState) refreshModels() {
+	c := t.app.deps.Config.GetConfig()
+	t.models.Set(c.Models)
+	t.activeModel.Set(c.ActiveModelID)
+	t.modelName.Set("")
+	for _, m := range c.Models {
+		if m.ID == c.ActiveModelID {
+			t.modelName.Set(m.Name)
+			t.modelChoice.Set(modelDisplayLabel(m))
+			return
+		}
+	}
+}
+
+func modelDisplayLabel(m config.ModelConfig) string {
+	if m.Name == "" || m.Name == m.Model {
+		return m.Model
+	}
+	return m.Name + " · " + m.Model
+}
+
+// load 切换当前会话：清空并载入该会话的持久化消息。
+func (t *threadState) load(id string) {
+	t.id = id
+	t.nextID = 0
+	t.msgs.Set(nil)
+	t.usage.Set(usageInfo{})
+	t.cost.Set(0)
+	t.modelName.Set("")
+	t.agentID.Set("")
+	t.threadTitle.Set("")
+	t.running.Set(false)
+	t.awaiting.Set(false)
+	t.streaming.Set(false)
+	t.activeAgents.Set(nil)
+	t.clearPicker()
+	if id == "" {
+		return
+	}
+	// 后端仍在执行该会话时恢复「执行中」状态
+	for _, th := range t.app.threads.Peek() {
+		if th.ID == id && th.Running {
+			t.running.Set(true)
+			t.awaiting.Set(true)
+		}
+	}
+	hist := t.app.deps.Chats.GetMessages(id)
+	if len(hist) == 0 {
+		return
+	}
+	msgs := make([]*uiMsg, 0, len(hist))
+	for _, sm := range hist {
+		t.nextID++
+		m := &uiMsg{
+			id:      t.nextID,
+			role:    sm.Role,
+			content: ui.NewSignal(sm.Content),
+			done:    ui.NewSignal(true),
+			tool:    sm.Tool,
+		}
+		if sm.Role == "tool" {
+			m.running = ui.NewSignal(false)
+			m.open = ui.NewSignal(false)
+		}
+		msgs = append(msgs, m)
+	}
+	t.msgs.Set(msgs)
+}
+
+func simpleMsg(role, content string) *uiMsg {
+	m := &uiMsg{role: role, content: ui.NewSignal(content), done: ui.NewSignal(true)}
+	if role == "tool" {
+		m.running = ui.NewSignal(false)
+		m.open = ui.NewSignal(false)
+	}
+	return m
+}
+
+// appendMsg 追加一条消息到当前会话。
+func (t *threadState) appendMsg(m *uiMsg) {
+	t.nextID++
+	m.id = t.nextID
+	if m.content == nil {
+		m.content = ui.NewSignal("")
+	}
+	if m.done == nil {
+		m.done = ui.NewSignal(true)
+	}
+	if m.open == nil {
+		m.open = ui.NewSignal(false)
+	}
+	t.msgs.Update(func(ms []*uiMsg) []*uiMsg { return append(ms, m) })
+	t.scrollEnd()
+}
+
+func (t *threadState) scrollEnd() {
+	if t.list != nil && t.list.Valid() {
+		n := len(t.msgs.Peek())
+		if n > 0 {
+			t.list.ScrollTo(n-1, s.End)
+		}
+	}
+}
+
+// follow 用户停在底部时跟随新内容滚动。
+func (t *threadState) follow() {
+	if t.list == nil || !t.list.Valid() {
+		return
+	}
+	n := len(t.msgs.Peek())
+	if n == 0 {
+		return
+	}
+	if _, last := t.list.Visible(); last >= n-1 {
+		t.list.ScrollTo(n-1, s.End)
+	}
+}
+
+// send 发送输入框内容。
+func (t *threadState) send() {
+	text := strings.TrimSpace(t.input.Peek())
+	if text == "" || t.running.Peek() || t.id == "" {
+		return
+	}
+	id := t.id
+	t.input.Set("")
+	t.usage.Set(usageInfo{})
+	if len(t.msgs.Peek()) == 0 {
+		title := text
+		if r := []rune(title); len(r) > 30 {
+			title = string(r[:30])
+		}
+		t.threadTitle.Set(title)
+	}
+	t.appendMsg(simpleMsg("user", text))
+	t.running.Set(true)
+	t.awaiting.Set(true)
+	go func() {
+		err := t.app.deps.Chats.SendMessage(id, text)
+		if err != nil {
+			t.app.post(func() {
+				if t.id != id {
+					return
+				}
+				t.running.Set(false)
+				t.awaiting.Set(false)
+				if t.input.Peek() == "" {
+					t.input.Set(text)
+				}
+				t.appendMsg(simpleMsg("error", err.Error()))
+			})
+		}
+	}()
+}
+
+func (t *threadState) cancel() {
+	if t.id != "" {
+		_ = t.app.deps.Chats.Cancel(t.id)
+	}
+}
+
+func (t *threadState) switchModel(id string) {
+	if id == "" || id == t.activeModel.Peek() {
+		return
+	}
+	prev := t.activeModel.Peek()
+	t.activeModel.Set(id)
+	for _, m := range t.models.Peek() {
+		if m.ID == id {
+			t.modelName.Set(m.Name)
+			t.modelChoice.Set(modelDisplayLabel(m))
+			break
+		}
+	}
+	go func() {
+		if err := t.app.deps.Config.SetActiveModel(id); err != nil {
+			t.app.post(func() { t.activeModel.Set(prev) })
+		}
+	}()
+}
+
+// ---- 事件处理 ----
+
+func (t *threadState) applyEvent(ev eventbus.Event) {
+	if t == nil || ev.SessionID == "" || ev.SessionID != t.id {
+		return
+	}
+	switch ev.Type {
+	case eventbus.EvChatStarted:
+		d, _ := ev.Data.(eventbus.ChatStartedData)
+		t.streaming.Set(true)
+		t.awaiting.Set(true)
+		t.cost.Set(0)
+		t.activeAgents.Set(nil)
+		if d.AgentID != "" {
+			t.agentID.Set(d.AgentID)
+		}
+		if d.Model != "" {
+			t.modelName.Set(d.Model)
+		}
+
+	case eventbus.EvChatDelta:
+		d, _ := ev.Data.(eventbus.ChatDeltaData)
+		t.streaming.Set(true)
+		t.awaiting.Set(false)
+		ms := t.msgs.Peek()
+		if len(ms) > 0 && ms[len(ms)-1].role == "assistant" && ms[len(ms)-1].done != nil && !ms[len(ms)-1].done.Peek() {
+			last := ms[len(ms)-1]
+			last.content.Set(last.content.Peek() + d.Delta)
+		} else if len(ms) > 0 && ms[len(ms)-1].role == "assistant" {
+			// 已完成的助手消息后又收到增量：新建一条流式消息
+			t.appendMsg(&uiMsg{role: "assistant", content: ui.NewSignal(d.Delta), done: ui.NewSignal(false)})
+		} else {
+			t.appendMsg(&uiMsg{role: "assistant", content: ui.NewSignal(d.Delta), done: ui.NewSignal(false)})
+		}
+		t.follow()
+
+	case eventbus.EvToolCall:
+		d, _ := ev.Data.(eventbus.ToolCallData)
+		if strings.HasPrefix(d.Tool, "dispatch_") || d.Tool == "send_message" {
+			name := ""
+			state := "执行中"
+			if strings.HasPrefix(d.Tool, "dispatch_") {
+				name = strings.TrimPrefix(d.Tool, "dispatch_")
+			} else {
+				state = "私聊中"
+				var parsed struct {
+					To string `json:"to"`
+				}
+				if json.Unmarshal([]byte(d.Args), &parsed) == nil && parsed.To != "" {
+					name = parsed.To
+				} else {
+					name = "agent"
+				}
+			}
+			if name == "" {
+				name = "agent"
+			}
+			t.setActiveAgent(d.Tool, name, state)
+		}
+		t.appendMsg(&uiMsg{
+			role:    "tool",
+			tool:    d.Tool,
+			content: ui.NewSignal(d.Args),
+			done:    ui.NewSignal(false),
+			running: ui.NewSignal(true),
+			open:    ui.NewSignal(false),
+		})
+
+	case eventbus.EvToolResult:
+		d, _ := ev.Data.(eventbus.ToolResultData)
+		if strings.HasPrefix(d.Tool, "dispatch_") || d.Tool == "send_message" {
+			t.removeActiveAgent(d.Tool)
+		}
+		t.streaming.Set(false)
+		ms := t.msgs.Peek()
+		for i := len(ms) - 1; i >= 0; i-- {
+			m := ms[i]
+			if m.role == "tool" && m.running != nil && m.running.Peek() && m.tool == d.Tool {
+				m.running.Set(false)
+				m.content.Set(d.Content)
+				return
+			}
+		}
+		t.appendMsg(&uiMsg{
+			role:    "tool",
+			tool:    d.Tool,
+			content: ui.NewSignal(d.Content),
+			done:    ui.NewSignal(true),
+			running: ui.NewSignal(false),
+			open:    ui.NewSignal(false),
+		})
+
+	case eventbus.EvLLMUsage:
+		d, _ := ev.Data.(eventbus.LLMUsageData)
+		t.cost.Update(func(v float64) float64 { return v + d.CostIn + d.CostOut })
+
+	case eventbus.EvChatDone:
+		d, _ := ev.Data.(eventbus.ChatDoneData)
+		t.streaming.Set(false)
+		t.awaiting.Set(false)
+		t.running.Set(false)
+		t.activeAgents.Set(nil)
+		t.settleRunningCards()
+		ms := t.msgs.Peek()
+		if len(ms) > 0 && ms[len(ms)-1].role == "assistant" {
+			last := ms[len(ms)-1]
+			last.content.Set(d.Content)
+			last.done.Set(true)
+		} else {
+			t.appendMsg(&uiMsg{role: "assistant", content: ui.NewSignal(d.Content), done: ui.NewSignal(true)})
+		}
+		if d.TotalTokens > 0 {
+			t.usage.Set(usageInfo{
+				PromptTokens:     d.PromptTokens,
+				CompletionTokens: d.CompletionTokens,
+				TotalTokens:      d.TotalTokens,
+			})
+		}
+
+	case eventbus.EvChatError:
+		t.streaming.Set(false)
+		t.awaiting.Set(false)
+		t.running.Set(false)
+		t.activeAgents.Set(nil)
+		t.settleRunningCards()
+		msg := "未知错误"
+		if m, ok := ev.Data.(map[string]string); ok && m["message"] != "" {
+			msg = m["message"]
+		}
+		t.appendMsg(simpleMsg("error", msg))
+
+	case eventbus.EvAgentMessage:
+		d, ok := ev.Data.(eventbus.AgentMessageData)
+		if !ok {
+			return
+		}
+		cp := d
+		t.appendMsg(&uiMsg{
+			role:    "agent",
+			content: ui.NewSignal(""),
+			done:    ui.NewSignal(true),
+			agent:   &cp,
+			open:    ui.NewSignal(d.Error != ""),
+		})
+
+	case eventbus.EvAgentSmith:
+		d, _ := ev.Data.(eventbus.AgentSmithData)
+		if d.Phase == "started" {
+			return
+		}
+		name := d.Name
+		if name == "" {
+			name = "Agent"
+		}
+		var text string
+		switch d.Phase {
+		case "applied":
+			text = fmt.Sprintf("✓ agent-smith 已更新「%s」", name)
+			if d.Reason != "" {
+				text += "：" + d.Reason
+			}
+		case "rejected":
+			text = "agent-smith 的修改未通过审批"
+			if d.Error != "" {
+				text += "：" + d.Error
+			}
+		case "skipped":
+			text = "agent-smith 跳过修改"
+			if d.Reason != "" {
+				text += "：" + d.Reason
+			}
+		default:
+			text = "agent-smith 执行失败"
+			if d.Error != "" {
+				text += "：" + d.Error
+			}
+		}
+		t.appendMsg(simpleMsg("system", text))
+
+	case eventbus.EvContextCompressed:
+		d, _ := ev.Data.(eventbus.ContextCompressedData)
+		strategy := "规则截断"
+		if d.Strategy == "summary" {
+			strategy = "模型摘要"
+		}
+		summarized := ""
+		if d.Summarized > 0 {
+			summarized = fmt.Sprintf("，压缩 %d 条早期消息", d.Summarized)
+		}
+		t.appendMsg(simpleMsg("system", fmt.Sprintf("上下文已压缩：%d → %d tokens（%s%s）", d.BeforeTokens, d.AfterTokens, strategy, summarized)))
+
+	case eventbus.EvModelFallback:
+		d, _ := ev.Data.(eventbus.ModelFallbackData)
+		if d.To != "" {
+			t.modelName.Set(d.To)
+		}
+		t.appendMsg(simpleMsg("system", fmt.Sprintf("⚠ 主模型不可用，已切换到「%s」（%s）", d.To, d.Reason)))
+	}
+}
+
+func (t *threadState) settleRunningCards() {
+	for _, m := range t.msgs.Peek() {
+		if m.running == nil || !m.running.Peek() {
+			continue
+		}
+		m.running.Set(false)
+		c := m.content.Peek()
+		if c == "" {
+			m.content.Set("（未返回结果）")
+		} else {
+			m.content.Set(c + "\n（未返回结果）")
+		}
+	}
+}
+
+func (t *threadState) setActiveAgent(key, name, state string) {
+	cur := t.activeAgents.Peek()
+	next := make([]agentActivity, 0, len(cur)+1)
+	found := false
+	for _, a := range cur {
+		if a.Key == key {
+			a.Name = name
+			a.State = state
+			found = true
+		}
+		next = append(next, a)
+	}
+	if !found {
+		next = append(next, agentActivity{Key: key, Name: name, State: state})
+	}
+	t.activeAgents.Set(next)
+}
+
+func (t *threadState) removeActiveAgent(key string) {
+	cur := t.activeAgents.Peek()
+	next := make([]agentActivity, 0, len(cur))
+	for _, a := range cur {
+		if a.Key != key {
+			next = append(next, a)
+		}
+	}
+	t.activeAgents.Set(next)
+}
+
+// ---- 输入 @ / 斜杠补全 ----
+
+var triggerRe = regexp.MustCompile(`(^|\s)([@/])([^\s@/]*)$`)
+
+func currentTrigger(value string, caret int) (kind string, start int, query string) {
+	if caret < 0 || caret > len(value) {
+		caret = len(value)
+	}
+	before := value[:caret]
+	loc := triggerRe.FindStringSubmatchIndex(before)
+	if loc == nil {
+		return "", 0, ""
+	}
+	// group 2 是触发符，group 3 是查询词
+	kind = before[loc[4]:loc[5]]
+	start = loc[4]
+	query = before[loc[6]:loc[7]]
+	return kind, start, query
+}
+
+func (t *threadState) clearPicker() {
+	t.pickerKind.Set("")
+	t.pickerQuery = ""
+	t.pickerStart = 0
+	t.pickerIndex.Set(0)
+	t.picker.Set(nil)
+}
+
+func (t *threadState) onInputChange() {
+	v := t.input.Peek()
+	caret := len(v)
+	if t.inputEl != nil {
+		if start, _ := t.inputEl.TextSelection(); start >= 0 && start <= len(v) {
+			caret = start
+		}
+	}
+	kind, start, query := currentTrigger(v, caret)
+	if kind == "" {
+		t.clearPicker()
+		return
+	}
+	if kind == "/" {
+		q := strings.ToLower(query)
+		var items []pickerItem
+		for i := range slashCommands {
+			if strings.HasPrefix(slashCommands[i].Name, q) {
+				items = append(items, pickerItem{
+					Command: &slashCommands[i],
+					Label:   "/" + slashCommands[i].Name,
+					Desc:    slashCommands[i].Desc,
+				})
+			}
+		}
+		if len(items) == 0 {
+			t.clearPicker()
+			return
+		}
+		t.pickerKind.Set("slash")
+		t.pickerStart = start
+		t.pickerQuery = query
+		t.pickerIndex.Set(0)
+		t.picker.Set(items)
+		return
+	}
+	// @ 文件/目录补全：防抖查询工作区路径
+	t.pickerKind.Set("at")
+	t.pickerStart = start
+	t.pickerQuery = query
+	t.pickerIndex.Set(0)
+	t.picker.Set(nil)
+	go func(q string) {
+		time.Sleep(120 * time.Millisecond)
+		list, err := t.app.deps.Workspace.SearchPaths(q, 50)
+		if err != nil {
+			list = nil
+		}
+		items := make([]pickerItem, 0, len(list))
+		for _, p := range list {
+			items = append(items, pickerItem{Path: p.Path, IsDir: p.IsDir})
+		}
+		t.app.post(func() {
+			if t.pickerKind.Peek() != "at" || t.pickerQuery != q {
+				return
+			}
+			t.picker.Set(items)
+		})
+	}(query)
+}
+
+func (t *threadState) movePicker(delta int) {
+	items := t.picker.Peek()
+	if len(items) == 0 {
+		return
+	}
+	idx := t.pickerIndex.Peek() + delta
+	for idx < 0 {
+		idx += len(items)
+	}
+	idx %= len(items)
+	t.pickerIndex.Set(idx)
+}
+
+func (t *threadState) choosePicker() {
+	items := t.picker.Peek()
+	if len(items) == 0 {
+		return
+	}
+	idx := t.pickerIndex.Peek()
+	if idx < 0 || idx >= len(items) {
+		idx = 0
+	}
+	t.applyPicker(items[idx])
+}
+
+func (t *threadState) focusInputAt(pos int) {
+	if t.inputEl == nil {
+		return
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	t.inputEl.Focus()
+	t.inputEl.SetTextSelection(pos, pos)
+}
+
+func (t *threadState) applyPicker(item pickerItem) {
+	kind := t.pickerKind.Peek()
+	val := t.input.Peek()
+	start := t.pickerStart
+	if start < 0 {
+		start = 0
+	}
+	if start > len(val) {
+		start = len(val)
+	}
+	end := len(val)
+	if t.inputEl != nil {
+		if _, e := t.inputEl.TextSelection(); e >= start && e <= len(val) {
+			end = e
+		}
+	}
+	base := val[:start] + val[end:]
+	if kind == "at" {
+		insert := "@" + item.Path
+		if item.IsDir {
+			insert += "/"
+		}
+		insert += " "
+		next := val[:start] + insert + val[end:]
+		t.clearPicker()
+		t.input.Set(next)
+		t.focusInputAt(start + len(insert))
+		return
+	}
+	t.clearPicker()
+	cmd := item.Command
+	if cmd == nil {
+		return
+	}
+	if cmd.Kind == "insert" {
+		next := base + cmd.Text
+		t.input.Set(next)
+		t.focusInputAt(len(next))
+		return
+	}
+	t.input.Set(base)
+	switch cmd.Action {
+	case "help":
+		t.appendMsg(simpleMsg("system", helpText))
+	case "new":
+		t.app.newThread()
+	case "settings":
+		t.app.openSettings()
+	case "stop":
+		if t.running.Peek() {
+			t.cancel()
+		}
+	case "agents":
+		if t.id == "" {
+			t.appendMsg(simpleMsg("error", "自动配置失败：未选择会话"))
+			return
+		}
+		t.appendMsg(simpleMsg("system", "正在分析当前会话与项目配置，生成/更新项目子 Agent…完成后会提示结果。"))
+		id := t.id
+		go func() {
+			if err := t.app.deps.Chats.OptimizeAgents(id); err != nil {
+				t.app.post(func() {
+					if t.id == id {
+						t.appendMsg(simpleMsg("error", "自动配置失败："+err.Error()))
+					}
+				})
+			}
+		}()
+	}
+}
+
+// onTextKey 处理文本输入区按键：补全导航与 Enter 发送 / Shift+Enter 换行。
+func (t *threadState) onTextKey(k ui.TextKey) bool {
+	if t.inputEl != nil && t.inputEl.Composing() {
+		return false
+	}
+	if len(t.picker.Peek()) > 0 {
+		switch k.Key {
+		case ui.KeyDown:
+			t.movePicker(1)
+			return true
+		case ui.KeyUp:
+			t.movePicker(-1)
+			return true
+		case ui.KeyEnter, ui.KeyTab:
+			t.choosePicker()
+			return true
+		case ui.KeyEscape:
+			t.clearPicker()
+			return true
+		}
+	}
+	if k.Key == ui.KeyEnter && k.Mods == 0 {
+		t.input.Set(k.Text())
+		t.send()
+		return true
+	}
+	return false
+}
+
+// ---- 视图 ----
+
+func (a *App) threadPage() {
+	t := a.th
+	ui.Row().Style(fillRow).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			t.headerView()
+			ui.Box().Style(divider)
+			ui.Show(func() bool { return len(t.activeAgents.Get()) > 0 }, func() {
+				t.agentActivityView()
+			})
+			ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Show(func() bool {
+					return len(t.msgs.Get()) == 0 && len(a.approvals.Get()) == 0 && !t.awaiting.Get()
+				}, func() {
+					t.emptyView()
+				}, func() {
+					t.list = ui.List(t.msgs, func(m *uiMsg) int { return m.id }, func(m *uiMsg, _ ui.ListRow) {
+						t.messageRow(m)
+					}).RowStyle(s.Padding(6, 16)).Style(s.Grow(1), s.MinHeight(0))
+				})
+				ui.Show(t.awaiting, func() { t.thinkingRow() })
+				ui.Dynamic(func() {
+					active := a.activeID.Get()
+					for _, p := range a.approvals.Get() {
+						if p.SessionID != active {
+							continue
+						}
+						t.approvalCard(p)
+					}
+				})
+			})
+			ui.Box().Style(divider)
+			t.composerView()
+		})
+		ui.Show(a.reviewOpen, func() { a.reviewPanel() })
+	})
+}
+
+func (t *threadState) headerView() {
+	a := t.app
+	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
+		ui.Text(func() string {
+			id := a.activeID.Get()
+			for _, th := range a.threads.Get() {
+				if th.ID == id {
+					return threadTitle(th)
+				}
+			}
+			if v := t.threadTitle.Get(); v != "" {
+				return v
+			}
+			return "新会话"
+		}).Style(s.FontSize(15), s.FontWeight(s.Bold), s.MaxWidth(360))
+		ui.Show(func() bool { return t.agentID.Get() != "" }, func() {
+			ui.Text(func() string {
+				id := t.agentID.Get()
+				if len(id) > 8 {
+					id = id[:8]
+				}
+				return "Agent " + id
+			}).Style(smallMuted)
+		})
+		ui.Show(func() bool { return t.modelName.Get() != "" }, func() {
+			ui.Text(t.modelName).Style(smallMuted).Tooltip("当前主模型")
+		})
+		ui.Spacer()
+		ui.Text(func() string { return t.usageText() }).Style(smallMuted)
+		ui.Button("审查").Tooltip("显示/隐藏审查面板").OnClick(a.toggleReview)
+		ui.Button("设置").OnClick(a.openSettings)
+	})
+}
+
+func (t *threadState) usageText() string {
+	u := t.usage.Get()
+	c := t.cost.Get()
+	var parts []string
+	if u.TotalTokens > 0 {
+		parts = append(parts, fmt.Sprintf("Tokens %d（入 %d / 出 %d）", u.TotalTokens, u.PromptTokens, u.CompletionTokens))
+	}
+	if c > 0 {
+		parts = append(parts, fmt.Sprintf("成本 ¥%.4f", c))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (t *threadState) emptyView() {
+	ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Padding(24)).Children(func() {
+		ui.Text("ai-dog-agent").Style(s.FontSize(22), s.FontWeight(s.Bold))
+		ui.Text("多 Agent 编码开发助手 · 主 Agent 已就绪").Style(mutedText)
+		ui.Text(func() string {
+			if t.app.wsPath.Get() == "" {
+				return "在左侧「项目」中选择目录后，即可进行项目理解与代码探索。"
+			}
+			return "工作区已就绪。试试：「理解一下这个项目」—— 主 Agent 会分派 explorer 子 Agent 分析语言与构建方式、依赖、入口与关键模块。"
+		}).Style(mutedText)
+	})
+}
+
+func (t *threadState) agentActivityView() {
+	ui.Dynamic(func() {
+		items := t.activeAgents.Get()
+		if len(items) == 0 {
+			return
+		}
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Padding(4, 16)).Children(func() {
+			for _, ag := range items {
+				ui.Text(fmt.Sprintf("● %s · %s", ag.Name, ag.State)).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
+			}
+		})
+	})
+}
+
+func (t *threadState) thinkingRow() {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(6, 16)).Children(func() {
+		ui.Text("AI").Style(s.FontSize(12), s.FontWeight(s.Bold))
+		ui.Text("思考中…").Style(mutedText)
+	})
+}
+
+func (t *threadState) messageRow(m *uiMsg) {
+	switch m.role {
+	case "assistant":
+		ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+			markdown.Stream(m.content, m.done, &t.md)
+			ui.Show(m.done, func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6)).Children(func() {
+					ui.Button("复制").Tooltip("复制回复").OnClick(func() {
+						if c := ui.Current(); c != nil {
+							c.WriteClipboard(m.content.Peek())
+						}
+					})
+				})
+			})
+		})
+	case "user":
+		ui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Width(s.Fill)).Children(func() {
+			ui.Text(m.content).Selectable().Style(
+				s.Padding(8, 12), s.Radius(12), s.Background(s.Palette.Surface), s.MaxWidth(640),
+			)
+		})
+	case "tool":
+		t.toolCard(m)
+	case "agent":
+		t.agentCard(m)
+	case "error":
+		ui.Text(m.content).Selectable().Style(s.TextColor(s.Palette.Danger))
+	case "system":
+		ui.Text(m.content).Selectable().Style(smallMuted)
+	default:
+		ui.Text(m.content).Selectable()
+	}
+}
+
+func (t *threadState) toolCard(m *uiMsg) {
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+			OnClick(func() { m.open.Update(func(v bool) bool { return !v }) }).Children(func() {
+			ui.Text(m.tool).Style(s.FontWeight(s.Bold), s.FontSize(12))
+			ui.Show(m.running, func() {
+				ui.Text("执行中").Style(s.FontSize(11), s.TextColor(s.Palette.Warning))
+			})
+			ui.Show(m.open, func() {
+				ui.Text("▾").Style(smallMuted)
+			}, func() {
+				ui.Text("▸").Style(smallMuted)
+			})
+		})
+		ui.Show(m.open, func() {
+			ui.Text(func() string { return truncateText(m.content.Get(), 2000) }).
+				Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+func (t *threadState) agentCard(m *uiMsg) {
+	am := m.agent
+	from := am.FromName
+	if from == "" {
+		from = am.From
+	}
+	if from == "" {
+		from = "agent"
+	}
+	to := am.ToName
+	if to == "" {
+		to = am.To
+	}
+	if to == "" {
+		to = "agent"
+	}
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+			OnClick(func() { m.open.Update(func(v bool) bool { return !v }) }).Children(func() {
+			ui.Text("💬").Style(s.FontSize(12))
+			ui.Text(from+" → "+to).Style(s.FontSize(12), s.FontWeight(s.Bold))
+			if am.Depth > 1 {
+				ui.Text(fmt.Sprintf("#%d", am.Depth)).Style(smallMuted)
+			}
+			if am.Error != "" {
+				ui.Text("失败").Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
+			}
+		})
+		ui.Show(m.open, func() {
+			ui.Text("请求").Style(smallMuted)
+			ui.Text(am.Content).Selectable().Style(s.FontSize(12))
+			if am.Reply != "" {
+				ui.Text("回复").Style(smallMuted)
+				ui.Text(am.Reply).Selectable().Style(s.FontSize(12))
+			}
+			if am.Error != "" {
+				ui.Text(am.Error).Selectable().Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			}
+		})
+	})
+}
+
+func (t *threadState) approvalCard(p pendingApproval) {
+	busy := ui.NewSignal(false)
+	errMsg := ui.NewSignal("")
+	ui.Column().Style(cardStyle, s.Padding(12), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Badge("需要审批").Style(s.TextColor(s.Palette.Warning))
+			ui.Text(p.Tool).Style(s.FontSize(12), s.FontWeight(s.Bold))
+			if p.AgentID != "" {
+				ui.Text(shortID(p.AgentID)).Style(smallMuted)
+			}
+			ui.Text(p.Path).Style(smallMuted)
+		})
+		ui.ScrollView().Style(s.MaxHeight(180), s.Width(s.Fill)).Children(func() {
+			ui.Text(p.Preview).Selectable().Style(s.FontSize(12))
+		})
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.PrimaryButton("批准").Disabled(busy).OnClick(func() {
+				t.decideApproval(p.ID, true, false, busy, errMsg)
+			})
+			ui.Button("批准并记住").Disabled(busy).OnClick(func() {
+				t.decideApproval(p.ID, true, true, busy, errMsg)
+			})
+			ui.Button("拒绝").Disabled(busy).OnClick(func() {
+				t.decideApproval(p.ID, false, false, busy, errMsg)
+			})
+			ui.Show(busy, func() {
+				ui.Text("提交中…").Style(smallMuted)
+			})
+		})
+		ui.Show(func() bool { return errMsg.Get() != "" }, func() {
+			ui.Text(func() string { return "审批提交失败：" + errMsg.Get() }).
+				Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		})
+		ui.Text("批准并记住：本次会话内对同一文件不再询问。拒绝后 Agent 将收到拒绝原因。").Style(smallMuted)
+	})
+}
+
+func (t *threadState) decideApproval(id string, approved, remember bool, busy *ui.Signal[bool], errMsg *ui.Signal[string]) {
+	if busy.Peek() {
+		return
+	}
+	busy.Set(true)
+	errMsg.Set("")
+	go func() {
+		err := t.app.deps.Approval.Decide(id, approved, remember)
+		t.app.post(func() {
+			busy.Set(false)
+			if err != nil {
+				errMsg.Set(err.Error())
+				return
+			}
+			t.app.removeApproval(id)
+		})
+	}()
+}
+
+func (t *threadState) composerView() {
+	ui.Column().Style(s.Padding(10, 16), s.Gap(6)).Children(func() {
+		// @ / 命令补全面板
+		ui.Show(func() bool { return len(t.picker.Get()) > 0 }, func() {
+			ui.Dynamic(func() {
+				items := t.picker.Get()
+				idx := t.pickerIndex.Get()
+				if len(items) == 0 {
+					return
+				}
+				ui.Column().Style(cardStyle, s.Padding(4), s.Gap(2)).Children(func() {
+					for i := range items {
+						item := items[i]
+						bg := s.Background(s.Transparent)
+						if i == idx {
+							bg = s.Background(s.Palette.SurfaceHover)
+						}
+						ui.Row().Style(
+							s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center),
+							s.Padding(4, 8), s.Radius(4), bg, s.Cursor(s.CursorPointer),
+						).OnClick(func() { t.applyPicker(item) }).Children(func() {
+							if item.Command != nil {
+								ui.Text(item.Label).Style(s.FontSize(12), s.FontWeight(s.Bold))
+								ui.Text(item.Desc).Style(smallMuted)
+							} else {
+								label := item.Path
+								if item.IsDir {
+									label += "/"
+								}
+								ui.Text(label).Style(s.FontSize(12))
+								if item.IsDir {
+									ui.Text("目录").Style(smallMuted)
+								}
+							}
+						})
+					}
+				})
+			})
+		})
+
+		ui.Column().Style(cardStyle, s.Padding(8), s.Gap(6)).Children(func() {
+			in := ui.TextArea(t.input)
+			in.Placeholder(func() string {
+				if t.running.Get() {
+					return "Agent 执行中…"
+				}
+				return "输入需求，Enter 发送，Shift+Enter 换行"
+			})
+			in.OnChange(func() { t.onInputChange() })
+			in.OnTextKey(func(k ui.TextKey) bool { return t.onTextKey(k) })
+			in.Style(s.Width(s.Fill), s.MinHeight(64), s.MaxHeight(200))
+			t.inputEl = in
+
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Show(func() bool { return len(t.models.Get()) > 0 }, func() {
+					ui.Select(t.modelChoice, func() []string {
+						ms := t.models.Get()
+						out := make([]string, 0, len(ms))
+						for _, m := range ms {
+							out = append(out, modelDisplayLabel(m))
+						}
+						return out
+					}).Label("模型").Tooltip("切换模型（下一轮生效）").Style(s.MaxWidth(280))
+					ui.Watch(func() string { return t.modelChoice.Get() }, func(label, _ string) {
+						if label == "" {
+							return
+						}
+						for _, m := range t.models.Peek() {
+							if modelDisplayLabel(m) == label && m.ID != t.activeModel.Peek() {
+								t.switchModel(m.ID)
+								return
+							}
+						}
+					})
+				})
+				ui.Spacer()
+				ui.Show(t.running, func() {
+					ui.PrimaryButton("中断").OnClick(t.cancel)
+				}, func() {
+					ui.PrimaryButton("发送").Disabled(func() bool {
+						return strings.TrimSpace(t.input.Get()) == ""
+					}).OnClick(t.send)
+				})
+			})
+		})
+	})
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	return "Agent " + id
+}
+
+func truncateText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "\n… (已截断)"
+}
+
+// 保留引用以避免未使用导入（agent 包类型在 load/threads 中使用）。
+var _ = agent.SessionInfo{}

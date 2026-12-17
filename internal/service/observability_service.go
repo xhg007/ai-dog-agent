@@ -1,67 +1,40 @@
-package service
-
 // ObservabilityService Agent 协作观测台：
 //   - OpenWindow 打开/聚焦独立的观测窗口（单例）；
 //   - Snapshot 提供窗口打开时的初始快照。
 //
-// 实时数据走事件总线（agent:event 会广播到所有窗口），本服务不维护第二份状态。
+// 实时数据走事件总线（原生 UI 事件层广播到所有窗口），本服务不维护第二份状态。
+
+package service
 
 import (
 	"context"
 	"errors"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-
 	"ai-dog-agent/internal/agent"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
 )
 
-// observabilityWindowName 观测窗口单例名；Wails 在窗口关闭时会从窗口表移除。
-const observabilityWindowName = "observability"
-
-// ObservabilityService 观测台窗口与快照服务（Wails Service）。
+// ObservabilityService 观测台窗口与快照服务。
 type ObservabilityService struct {
-	chats *agent.ChatService
-	tasks *task.Manager
-	spans *store.DuckDBStore
-	// app 延迟取应用实例：main 在 application.New 之前构造本服务。
-	// 用闭包而非导出方法注入，避免把 application.App 暴露成前端 RPC 参数。
-	app func() *application.App
+	chats      *agent.ChatService
+	tasks      *task.Manager
+	spans      *store.DuckDBStore
+	openWindow func() error // 由原生 UI 层注入：打开或聚焦观测窗口
 }
 
 // NewObservabilityService 创建观测服务；tasks 可为 nil（无统计层时只返回会话与 Agent）。
-func NewObservabilityService(chats *agent.ChatService, tasks *task.Manager, spans *store.DuckDBStore, appProvider func() *application.App) *ObservabilityService {
-	return &ObservabilityService{chats: chats, tasks: tasks, spans: spans, app: appProvider}
+func NewObservabilityService(chats *agent.ChatService, tasks *task.Manager, spans *store.DuckDBStore, openWindow func() error) *ObservabilityService {
+	return &ObservabilityService{chats: chats, tasks: tasks, spans: spans, openWindow: openWindow}
 }
 
 // OpenWindow 打开 Agent 协作观测窗口；已存在则显示并聚焦。
 func (o *ObservabilityService) OpenWindow() error {
-	var app *application.App
-	if o.app != nil {
-		app = o.app()
+	if o.openWindow != nil {
+		return o.openWindow()
 	}
-	if app == nil {
-		return errors.New("应用尚未就绪")
-	}
-	if w, ok := app.Window.GetByName(observabilityWindowName); ok {
-		w.Show()
-		w.Focus()
-		return nil
-	}
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             observabilityWindowName,
-		Title:            "Agent 协作观测台",
-		Width:            1100,
-		Height:           760,
-		MinWidth:         880,
-		MinHeight:        560,
-		Frameless:        true,
-		BackgroundColour: application.NewRGB(13, 17, 23),
-		URL:              "/?view=observability",
-	})
-	return nil
+	return errors.New("应用尚未就绪")
 }
 
 // ObservationSnapshot 观测窗口的初始快照（前端据此建立 Agent 节点与任务起点）。

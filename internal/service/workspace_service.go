@@ -5,14 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
+
 	"ai-dog-agent/internal/config"
 	"ai-dog-agent/internal/indexer/treesitter"
 	"ai-dog-agent/internal/tools"
 	"ai-dog-agent/internal/workspace"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// WorkspaceService 工作区服务（Wails Service）。
+// WorkspaceService 工作区服务。
 type WorkspaceService struct {
 	mgr *config.Manager
 	ws  *workspace.Manager
@@ -99,20 +100,18 @@ func (s *WorkspaceService) GetWorkspace() string {
 
 // BrowseWorkspace 打开系统目录选择对话框并设置为工作区。
 func (s *WorkspaceService) BrowseWorkspace() (string, error) {
-	path, err := application.Get().Dialog.
-		OpenFile().
-		CanChooseDirectories(true).
-		CanChooseFiles(false).
-		CanCreateDirectories(false).
-		SetTitle("选择项目目录").
-		PromptForSingleSelection()
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:    mygo.FocusedWindow(),
+		Title:     "选择项目目录",
+		Directory: true,
+	})
 	if err != nil {
 		return "", err
 	}
-	if path == "" {
+	if len(paths) == 0 {
 		return "", nil // 用户取消
 	}
-	if err := s.SetWorkspace(path); err != nil {
+	if err := s.SetWorkspace(paths[0]); err != nil {
 		return "", err
 	}
 	return s.ws.Root(), nil

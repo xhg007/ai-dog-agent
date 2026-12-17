@@ -11,7 +11,7 @@ import (
 	"ai-dog-agent/internal/workspace"
 )
 
-// ConfigService 配置服务（Wails Service）：应用配置 + 项目级 Agent 配置读写。
+// ConfigService 配置服务：应用配置 + 项目级 Agent 配置读写。
 type ConfigService struct {
 	mgr *config.Manager
 	ws  *workspace.Manager

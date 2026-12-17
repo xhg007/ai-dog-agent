@@ -1,11 +1,8 @@
-// Package eventbus 将 Agent 执行事件推送到前端（Wails Event），后续同时落库。
+// Package eventbus 将 Agent 执行事件推送到前端（原生 UI 订阅），后续同时落库。
 package eventbus
 
 import (
-	"log/slog"
 	"sync"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // 事件类型常量（前端按 type 分发渲染）。
@@ -37,7 +34,7 @@ type TaskStateData struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// EventName Wails 事件名。
+// EventName 事件命名空间常量（原生 UI 事件适配层按它分发）。
 const EventName = "agent:event"
 
 // Event 推送到前端的统一事件结构。
@@ -147,19 +144,24 @@ type ApprovalDecidedData struct {
 	Approved bool   `json:"approved"`
 }
 
-// Bus 事件总线：推送 Wails Event，同时支持进程内订阅（供测试与内部模块）。
+// Bus 事件总线：推送事件给前端接收器，同时支持进程内订阅（供测试与内部模块）。
 type Bus struct {
-	app  *application.App
 	mu   sync.Mutex
 	subs map[int]chan Event
 	next int
+	sink func(Event)
 }
 
-// New 创建总线；app 在 application.New 之后通过 SetApp 注入。
+// New 创建总线。
 func New() *Bus { return &Bus{subs: make(map[int]chan Event)} }
 
-// SetApp 注入 Wails 应用实例。
-func (b *Bus) SetApp(app *application.App) { b.app = app }
+// SetSink 设置前端事件接收器（原生 UI 适配层注入）。
+// 接收器在 Emit 的调用方 goroutine 中执行，需自行把更新投递到主线程。
+func (b *Bus) SetSink(fn func(Event)) {
+	b.mu.Lock()
+	b.sink = fn
+	b.mu.Unlock()
+}
 
 // Subscribe 订阅进程内事件，返回只读通道与取消函数。
 func (b *Bus) Subscribe() (<-chan Event, func()) {
@@ -191,12 +193,13 @@ func (b *Bus) notify(ev Event) {
 	}
 }
 
-// Emit 推送事件到前端与进程内订阅者。
+// Emit 推送事件到前端接收器与进程内订阅者。
 func (b *Bus) Emit(ev Event) {
 	b.notify(ev)
-	if b.app == nil {
-		slog.Debug("Wails 应用未就绪，仅进程内分发", "type", ev.Type)
-		return
+	b.mu.Lock()
+	sink := b.sink
+	b.mu.Unlock()
+	if sink != nil {
+		sink(ev)
 	}
-	b.app.Event.Emit(EventName, ev)
 }

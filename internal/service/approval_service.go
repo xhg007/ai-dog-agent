@@ -7,7 +7,7 @@ import (
 	"ai-dog-agent/internal/workspace"
 )
 
-// ApprovalService 审批服务（Wails Service）：前端审批卡片决策与文件回滚。
+// ApprovalService 审批服务：前端审批卡片决策与文件回滚。
 type ApprovalService struct {
 	mgr        *approval.Manager
 	ws         *workspace.Manager

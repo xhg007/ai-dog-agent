@@ -1,0 +1,43 @@
+# ai-dog-agent
+
+桌面端多 Agent 编码开发助手（Windows 优先），技术栈为 MyGo 原生 UI（纯 Go，GPU 绘制）、Eino ADK 与 DuckDB。
+
+## Project
+
+- Go module：`ai-dog-agent`（`go.mod` 要求 Go 1.27.3；MyGo CLI 通过 `go tool mygo` 使用）
+- 入口：`main.go`（MyGo 原生窗口与各 Service 装配，`mygo.App.WhenReady` 启动原生 UI）
+- 界面：`internal/nativeui`，MyGo 原生 UI（`github.com/egoist/mygo/ui`，纯 Go 视图与信号，无 HTML/TS/WebView）
+- 配置与资源：`mygo.json`（应用名/版本/输出目录），`resources/icon.png`（图标），`resources/<os>-<arch>/`（平台共享库）
+- 详细架构见 `README.md` 与 `docs/REQUIREMENTS.md`（历史文档中的 Wails / React 描述属于迁移前方案）
+
+## Commands
+
+- Windows 开发：`.\run-dev.ps1`（内部 `go tool mygo dev`）
+- Windows 构建：`.\build-windows.ps1`（`go tool mygo build -skip-installer`）
+- Linux/macOS 开发：`./run-dev.sh`；构建：`./build.sh`
+- Go 测试：`go test -tags duckdb_use_lib ./internal/...`
+- 所有 `go build/test/vet` 必须带 `-tags duckdb_use_lib`（DuckDB 动态库模式），否则静态库下 `INSTALL vss` 会原生崩溃；不要运行 `go mod vendor`
+- 构建脚本会设置 `CGO_ENABLED=1`、`CGO_CFLAGS`/`CGO_LDFLAGS`、`GOFLAGS=-tags=duckdb_use_lib`，并把 `libs/` 下的 DuckDB 共享库复制到 `resources/<platform-arch>/`
+- 更换应用图标：`.\convert-logo.ps1 -Svg logo.svg`（需 ImageMagick，输出 `resources/icon.png`）
+
+## Architecture
+
+- `main.go`：装配 config / workspace / eventbus / approval / task / store / telemetry / mcp 与各 Service，在 `WhenReady` 中启动原生 UI
+- `internal/nativeui`：原生 UI 应用层（`App` 状态 / 事件桥 / 布局 / 侧边栏 / 对话框），`thread.go` 对话与审批、`tasks.go` 任务面板、`review.go` 审查面板、`settings.go` 设置页、`observability.go` 观测台窗口、`presets.go` 模型预设
+- `internal/agent`：`ChatService` 会话与事件流、Eino ADK 多 Agent 编排、runtime 执行上限、子 Agent 分派（`dispatch_*`），以及 `registry` / `smith` / `compress` / `recovery` / `fixer`
+- `internal/agentspec`：读写项目级子 Agent 配置（`<workspace>/.aidog/agents/*.yml`）
+- `internal/tools`：内置工具集（fs、fs_write、shell、search、git、devtools、taskdiff）；`internal/approval` 负责写操作审批
+- `internal/config` / `internal/workspace` / `internal/skills` / `internal/mcp`：配置分层与项目级合并、工作区路径安全、SKILL.md 发现、外部 MCP Server 连接
+- `internal/task` / `internal/store`（DuckDB 持久化、spans）/ `internal/telemetry`：任务状态机、用量与追踪、OTLP 导出
+- `internal/indexer`（含 `treesitter`）/ `internal/devtools` / `internal/llm` / `internal/prompts`：代码符号索引、只读开发工具、OpenAI 兼容模型工厂、提示词模板
+
+## Conventions
+
+- 注释、日志与错误信息使用中文；日志用 `log/slog`；错误用 `fmt.Errorf("...: %w", err)` 包装
+- `main` 中仅调用 `run()` 并集中 `log.Fatal`；其余逻辑通过返回 error 处理，避免 `os.Exit` 跳过 defer 导致 DB / MCP 子进程未关闭
+- 测试使用标准库 `testing`，与源码同包（`*_test.go`，多个包含 `regression_test.go`），测试名与注释多为中文并描述意图
+- 原生 UI 信号只在主线程读写：后台 goroutine 通过 `a.post(fn)`（`ui.Context.Post`）回到主线程更新状态；事件由 `eventbus.Bus.SetSink` 注入 UI 接收器
+- 项目级配置写入 `<workspace>/.aidog/`（`.aidog/main.yml`、`mcp_servers.yml`、`skills.yml`、`agents/*.yml`），不写回全局配置
+- 子 Agent 默认只读；写操作与 Shell 经统一安全层与审批
+
+## Notes

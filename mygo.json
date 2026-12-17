@@ -1,0 +1,6 @@
+{
+  "name": "ai-dog-agent",
+  "identifier": "com.aidog.agent",
+  "version": "0.2.0",
+  "out": "build"
+}

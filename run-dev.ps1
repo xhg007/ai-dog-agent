@@ -9,8 +9,6 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Set-Location $PSScriptRoot
 
 # DuckDB 动态库模式（vss 扩展需要；静态预构建库下 INSTALL vss 会崩溃）。
-# CGO_ENABLED / CGO_CFLAGS / CGO_LDFLAGS / EXTRA_TAGS 由
-# build/windows/Taskfile.yml 的 build:native 统一注入，无需在此重复设置。
 # 前置：libs/duckdb-shared-libs-windows-amd64 内有 duckdb.dll / duckdb.lib / duckdb.h。
 # 若缺少 duckdb.dll，会自动下载 DuckDB v2.0.1 的 Windows 共享库并解压到 libs。
 
@@ -75,5 +73,16 @@ if (-not (Test-Path $dllPath)) {
     Write-Host "DuckDB 共享库已安装到 $libDir" -ForegroundColor Green
 }
 
-$env:WAILS_MCP = 1
-wails3 dev
+# CGO 与构建标签（MyGo CLI 继承 GOFLAGS，并将其与自身标签合并）
+$env:CGO_ENABLED = "1"
+$env:CGO_CFLAGS = "-I$libDir"
+$env:CGO_LDFLAGS = "-L$libDir -lduckdb"
+$env:PATH = "$libDir;$env:PATH"
+$env:GOFLAGS = "-tags=duckdb_use_lib"
+
+# 平台资源：Windows 下 duckdb.dll 必须与 exe 同目录，MyGo 会把平台资源复制进应用目录
+$resDir = Join-Path $PSScriptRoot "resources\windows-amd64"
+New-Item -ItemType Directory -Force $resDir | Out-Null
+Copy-Item $dllPath (Join-Path $resDir "duckdb.dll") -Force
+
+go tool mygo dev @args

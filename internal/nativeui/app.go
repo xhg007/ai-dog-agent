@@ -1,0 +1,759 @@
+// Package nativeui 是 ai-dog-agent 的 MyGo 原生 UI 层（纯 Go，无 HTML/TS/WebView）。
+package nativeui
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"ai-dog-agent/internal/agent"
+	"ai-dog-agent/internal/config"
+	"ai-dog-agent/internal/eventbus"
+	"ai-dog-agent/internal/service"
+)
+
+const (
+	appTitle                = "ai-dog-agent"
+	observabilityWindowName = "Agent 协作观测台"
+)
+
+// Deps 原生 UI 层依赖的服务集合。
+type Deps struct {
+	Bus           *eventbus.Bus
+	Chats         *agent.ChatService
+	Config        *service.ConfigService
+	Workspace     *service.WorkspaceService
+	Approval      *service.ApprovalService
+	Tasks         *service.TaskService
+	MCP           *service.MCPService
+	Observability *service.ObservabilityService
+}
+
+// pendingApproval 待审批请求（按会话归集到对话页展示）。
+type pendingApproval struct {
+	ID        string
+	SessionID string
+	AgentID   string
+	Tool      string
+	Path      string
+	Preview   string
+}
+
+// App 持有原生 UI 的全部状态与视图。
+type App struct {
+	deps Deps
+
+	// ctx 主窗口的 ui.Context：后台 goroutine 通过 Post 回到主线程更新状态。
+	ctx atomic.Pointer[ui.Context]
+
+	// 全局信号（只在主线程读写）
+	page          *ui.Signal[string] // chat | settings
+	sideView      *ui.Signal[int]    // 0 项目 1 最近 2 任务
+	threads       *ui.Signal[[]agent.SessionInfo]
+	activeID      *ui.Signal[string]
+	wsPath        *ui.Signal[string]
+	workspaces    *ui.Signal[[]string]
+	searchQuery   *ui.Signal[string]
+	filter        *ui.Signal[string] // 全部 | 运行中
+	approvals     *ui.Signal[[]pendingApproval]
+	reviewOpen    *ui.Signal[bool]
+	settingsDirty *ui.Signal[bool]
+
+	// 对话框状态
+	deleteOpen   *ui.Signal[bool]
+	deleteID     string
+	leaveOpen    *ui.Signal[bool]
+	trustOpen    *ui.Signal[bool]
+	trustStatus  *ui.Signal[*config.ProjectStatus]
+	trustBusy    *ui.Signal[bool]
+	trustConfirm *ui.Signal[bool]
+	trustError   *ui.Signal[string]
+
+	// 页面子状态
+	th *threadState
+	st *settingsState
+	tk *tasksState
+	rv *reviewState
+
+	obsMu sync.Mutex
+	obs   *observabilityState
+}
+
+// New 创建原生 UI 应用层。
+func New(deps Deps) *App {
+	a := &App{
+		deps:          deps,
+		page:          ui.NewSignal("chat"),
+		sideView:      ui.NewSignal(0),
+		threads:       ui.NewSignalFunc[[]agent.SessionInfo](nil, nil),
+		activeID:      ui.NewSignal(""),
+		wsPath:        ui.NewSignal(""),
+		workspaces:    ui.NewSignalFunc[[]string](nil, nil),
+		searchQuery:   ui.NewSignal(""),
+		filter:        ui.NewSignal("全部"),
+		approvals:     ui.NewSignalFunc[[]pendingApproval](nil, nil),
+		reviewOpen:    ui.NewSignal(false),
+		settingsDirty: ui.NewSignal(false),
+		deleteOpen:    ui.NewSignal(false),
+		leaveOpen:     ui.NewSignal(false),
+		trustOpen:     ui.NewSignal(false),
+		trustStatus:   ui.NewSignal[*config.ProjectStatus](nil),
+		trustBusy:     ui.NewSignal(false),
+		trustConfirm:  ui.NewSignal(false),
+		trustError:    ui.NewSignal(""),
+	}
+	a.th = newThreadState(a)
+	a.st = newSettingsState(a)
+	a.tk = newTasksState(a)
+	a.rv = newReviewState(a)
+	return a
+}
+
+// Start 在应用就绪后调用：加载初始状态、接入事件总线并创建主窗口。
+func (a *App) Start() {
+	a.initState()
+	a.startBusSink()
+	mygo.NewWindow(mygo.WindowOptions{
+		Title:           appTitle,
+		Width:           1400,
+		Height:          900,
+		MinWidth:        900,
+		MinHeight:       600,
+		BackgroundColor: "#0d1117",
+		Content:         ui.View(a.view),
+	})
+}
+
+// initState 载入会话/工作区/待审批等初始状态（主线程）。
+func (a *App) initState() {
+	a.threads.Set(a.deps.Chats.ListSessions())
+	a.workspaces.Set(a.deps.Workspace.ListWorkspaces())
+	a.wsPath.Set(a.deps.Workspace.GetWorkspace())
+	a.loadPendingApprovals()
+
+	if ts := a.threads.Peek(); len(ts) > 0 {
+		a.activeID.Set(ts[0].ID)
+	} else if id := a.deps.Chats.NewSession(); id != "" {
+		a.activeID.Set(id)
+		a.refreshThreads()
+	}
+	a.th.load(a.activeID.Peek())
+	a.th.refreshModels()
+	a.checkTrust()
+}
+
+// loadPendingApprovals 对账当前待审批请求（恢复重启前遗留的审批卡片）。
+func (a *App) loadPendingApprovals() {
+	pending := a.deps.Approval.ListPending()
+	if len(pending) == 0 {
+		return
+	}
+	cur := a.approvals.Peek()
+	for _, p := range pending {
+		if p.SessionID == "" {
+			continue
+		}
+		exists := false
+		for _, x := range cur {
+			if x.ID == p.ID {
+				exists = true
+				break
+			}
+		}
+		if exists {
+			continue
+		}
+		cur = append(cur, pendingApproval{
+			ID: p.ID, SessionID: p.SessionID, AgentID: p.AgentID,
+			Tool: p.Tool, Path: p.Path, Preview: p.Preview,
+		})
+	}
+	a.approvals.Set(cur)
+}
+
+// post 把 fn 投递到主线程（从后台 goroutine 调用）。
+func (a *App) post(fn func()) {
+	if c := a.ctx.Load(); c != nil {
+		c.Post(fn)
+	}
+}
+
+// startBusSink 接入事件总线：每条事件都投递回主线程处理。
+func (a *App) startBusSink() {
+	a.deps.Bus.SetSink(func(ev eventbus.Event) {
+		c := a.ctx.Load()
+		if c == nil {
+			return
+		}
+		c.Post(func() { a.applyEvent(ev) })
+	})
+}
+
+// applyEvent 在主线程处理事件总线推送。
+func (a *App) applyEvent(ev eventbus.Event) {
+	switch ev.Type {
+	case eventbus.EvApprovalRequest:
+		if d, ok := ev.Data.(eventbus.ApprovalRequestData); ok {
+			a.addApproval(pendingApproval{
+				ID: d.ID, SessionID: d.SessionID, AgentID: d.AgentID,
+				Tool: d.Tool, Path: d.Path, Preview: d.Preview,
+			})
+		}
+	case eventbus.EvApprovalDecided:
+		if d, ok := ev.Data.(eventbus.ApprovalDecidedData); ok {
+			a.removeApproval(d.ID)
+		}
+	case eventbus.EvChatStarted, eventbus.EvChatDone, eventbus.EvChatError, eventbus.EvTaskState:
+		// chat_delta 每个 token 都会来，绝不能在这里刷新会话列表。
+		a.refreshThreads()
+	}
+	a.th.applyEvent(ev)
+	a.tk.applyEvent(ev)
+	a.rv.applyEvent(ev)
+	if o := a.getObs(); o != nil && ev.Type != eventbus.EvChatDelta {
+		o.applyEvent(ev)
+	}
+}
+
+func (a *App) addApproval(p pendingApproval) {
+	cur := a.approvals.Peek()
+	for _, x := range cur {
+		if x.ID == p.ID {
+			return
+		}
+	}
+	next := make([]pendingApproval, 0, len(cur)+1)
+	next = append(next, cur...)
+	next = append(next, p)
+	a.approvals.Set(next)
+}
+
+func (a *App) removeApproval(id string) {
+	cur := a.approvals.Peek()
+	next := make([]pendingApproval, 0, len(cur))
+	for _, x := range cur {
+		if x.ID != id {
+			next = append(next, x)
+		}
+	}
+	a.approvals.Set(next)
+}
+
+// refreshThreads 刷新会话列表（只读内存与磁盘元数据，主线程同步完成）。
+func (a *App) refreshThreads() {
+	a.threads.Set(a.deps.Chats.ListSessions())
+}
+
+func (a *App) refreshWorkspaces() {
+	a.workspaces.Set(a.deps.Workspace.ListWorkspaces())
+}
+
+// newThread 新建会话并切换过去。
+func (a *App) newThread() {
+	id := a.deps.Chats.NewSession()
+	if id == "" {
+		return
+	}
+	a.activeID.Set(id)
+	a.page.Set("chat")
+	a.refreshThreads()
+	a.th.load(id)
+	if a.reviewOpen.Peek() {
+		a.rv.refresh()
+	}
+}
+
+// selectThread 切换活动会话；旧会话绑定的项目与当前不同时同步切换工作区。
+func (a *App) selectThread(id string) {
+	target := ""
+	for _, t := range a.threads.Peek() {
+		if t.ID == id {
+			target = t.WorkspacePath
+			break
+		}
+	}
+	if target != "" && target != a.wsPath.Peek() {
+		if err := a.deps.Workspace.SetWorkspace(target); err == nil {
+			a.wsPath.Set(target)
+			a.refreshWorkspaces()
+			a.checkTrust()
+		}
+	}
+	a.activeID.Set(id)
+	a.page.Set("chat")
+	a.th.load(id)
+	if a.reviewOpen.Peek() {
+		a.rv.refresh()
+	}
+}
+
+// deleteThread 删除会话；若删除的是当前会话则切到剩余首个（或新建）。
+func (a *App) deleteThread(id string) {
+	a.deps.Chats.DeleteSession(id)
+	a.refreshThreads()
+	if id == a.activeID.Peek() {
+		if ts := a.threads.Peek(); len(ts) > 0 {
+			a.selectThread(ts[0].ID)
+		} else {
+			a.newThread()
+		}
+	}
+}
+
+// browseWorkspace 打开系统目录选择框并把选中的目录设为工作区。
+func (a *App) browseWorkspace() {
+	go func() {
+		p, err := a.deps.Workspace.BrowseWorkspace()
+		if err != nil || p == "" {
+			return
+		}
+		a.post(func() {
+			a.wsPath.Set(p)
+			a.refreshWorkspaces()
+			a.checkTrust()
+		})
+	}()
+}
+
+// checkTrust 检查 .aidog 项目配置是否可信；untrusted/blocked 时弹出确认框。
+func (a *App) checkTrust() {
+	if a.wsPath.Peek() == "" {
+		return
+	}
+	st, err := a.deps.Config.GetProjectStatus()
+	if err != nil {
+		return
+	}
+	if st.Status == config.ProjectUntrusted || st.Status == config.ProjectBlocked {
+		s := st
+		a.trustError.Set("")
+		a.trustConfirm.Set(false)
+		a.trustStatus.Set(&s)
+		a.trustOpen.Set(true)
+	}
+}
+
+func (a *App) trustProject() {
+	if a.trustBusy.Peek() {
+		return
+	}
+	a.trustBusy.Set(true)
+	a.trustError.Set("")
+	go func() {
+		err := a.deps.Config.TrustProject()
+		a.post(func() {
+			a.trustBusy.Set(false)
+			if err != nil {
+				a.trustError.Set(err.Error())
+				return
+			}
+			a.trustOpen.Set(false)
+			a.trustStatus.Set(nil)
+			a.trustConfirm.Set(false)
+			a.refreshThreads()
+		})
+	}()
+}
+
+func (a *App) unblockTrustProject() {
+	if a.trustBusy.Peek() {
+		return
+	}
+	a.trustBusy.Set(true)
+	a.trustError.Set("")
+	go func() {
+		err := a.deps.Config.UnblockProject()
+		if err == nil {
+			err = a.deps.Config.TrustProject()
+		}
+		a.post(func() {
+			a.trustBusy.Set(false)
+			if err != nil {
+				a.trustError.Set(err.Error())
+				return
+			}
+			a.trustOpen.Set(false)
+			a.trustStatus.Set(nil)
+			a.trustConfirm.Set(false)
+			a.refreshThreads()
+		})
+	}()
+}
+
+func (a *App) dismissTrust() {
+	a.trustOpen.Set(false)
+	a.trustStatus.Set(nil)
+	a.trustConfirm.Set(false)
+}
+
+// openSettings 打开/关闭设置页（返回前检查未保存修改）。
+func (a *App) openSettings() {
+	if a.page.Peek() == "settings" {
+		a.requestCloseSettings()
+		return
+	}
+	a.page.Set("settings")
+	a.onOpenSettings()
+}
+
+func (a *App) requestCloseSettings() {
+	if a.settingsDirty.Peek() {
+		a.leaveOpen.Set(true)
+		return
+	}
+	a.page.Set("chat")
+}
+
+// toggleReview 显示/隐藏右侧审查面板；打开时刷新 diff。
+func (a *App) toggleReview() {
+	open := !a.reviewOpen.Peek()
+	a.reviewOpen.Set(open)
+	if open {
+		a.rv.refresh()
+	}
+}
+
+// OpenObservabilityWindow 打开或聚焦观测台窗口（单例）。
+func (a *App) OpenObservabilityWindow() error {
+	for _, w := range mygo.Windows() {
+		if w.Title() == observabilityWindowName {
+			if w.IsMinimized() {
+				w.Restore()
+			}
+			w.Show()
+			w.Focus()
+			return nil
+		}
+	}
+	o := newObservabilityState(a)
+	a.obsMu.Lock()
+	a.obs = o
+	a.obsMu.Unlock()
+	mygo.NewWindow(mygo.WindowOptions{
+		Title:           observabilityWindowName,
+		Width:           1100,
+		Height:          760,
+		MinWidth:        880,
+		MinHeight:       560,
+		BackgroundColor: "#0d1117",
+		Content:         ui.View(o.view),
+	})
+	return nil
+}
+
+func (a *App) getObs() *observabilityState {
+	a.obsMu.Lock()
+	defer a.obsMu.Unlock()
+	return a.obs
+}
+
+// ---- 样式常量 ----
+
+var (
+	fillRow    = s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
+	fillCol    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	mutedText  = s.TextColor(s.Palette.TextMuted)
+	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	rowGap8    = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center))
+	divider    = s.Of(s.Height(1), s.Width(s.Fill), s.Background(s.Palette.Border))
+	cardStyle  = s.Of(s.Padding(10), s.Gap(6), s.Radius(8), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	sidebarStyle = s.Of(
+		s.Width(250), s.NoShrink(true), s.Height(s.Fill),
+		s.Padding(10), s.Gap(8),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border),
+	)
+	itemRow = s.Of(
+		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
+		s.Padding(6, 8), s.Radius(6),
+	)
+)
+
+// ---- 主视图 ----
+
+// view 主窗口视图：左侧栏 + 主内容区（对话/设置）+ 对话框。
+func (a *App) view() {
+	a.ctx.Store(ui.Current())
+	ui.Shortcut(ui.Cmd, ui.KeyN, a.newThread)
+
+	ui.Row().Style(fillRow).Children(func() {
+		a.sidebarView()
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			ui.Show(func() bool { return a.page.Get() == "settings" }, func() {
+				a.settingsPage()
+			}, func() {
+				a.threadPage()
+			})
+		})
+	})
+	a.dialogs()
+}
+
+// sidebarView 左侧栏：品牌、新建/搜索、视图切换、会话列表或任务列表、底部入口。
+func (a *App) sidebarView() {
+	ui.Column().Style(sidebarStyle).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Text(appTitle).Style(s.FontWeight(s.Bold), s.FontSize(16))
+			ui.Text("多 Agent 编码助手").Style(smallMuted)
+		})
+		ui.Button("＋ 新建会话").Style(s.Width(s.Fill)).Tooltip("快捷键 Ctrl+N").OnClick(a.newThread)
+		ui.TextInput(a.searchQuery).Placeholder("搜索会话").Label("搜索会话")
+		ui.Segmented(a.sideView, "项目", "最近", "任务").Label("侧栏视图")
+		ui.Row().Style(rowGap8).Children(func() {
+			ui.Select(a.filter, []string{"全部", "运行中"}).Style(s.Grow(1)).Label("筛选会话")
+			ui.Button("＋").Tooltip("添加项目目录").OnClick(a.browseWorkspace)
+		})
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Dynamic(func() {
+				if a.sideView.Get() == 2 {
+					a.tasksPanel()
+				} else {
+					a.threadList()
+				}
+			})
+		})
+		ui.Box().Style(divider)
+		ui.Row().Style(rowGap8).Children(func() {
+			ui.Button("观测台").Style(s.Grow(1)).Tooltip("打开 Agent 协作观测台").OnClick(func() {
+				go func() { _ = a.deps.Observability.OpenWindow() }()
+			})
+			ui.Button("设置").Style(s.Grow(1)).OnClick(a.openSettings)
+		})
+	})
+}
+
+// threadList 会话列表：按项目分组（项目视图）或平铺（最近视图）。
+func (a *App) threadList() {
+	ui.Dynamic(func() {
+		threads := a.threads.Get()
+		q := strings.ToLower(strings.TrimSpace(a.searchQuery.Get()))
+		filter := a.filter.Get()
+		ws := a.wsPath.Get()
+		workspacesList := a.workspaces.Get()
+		activeID := a.activeID.Get()
+		view := a.sideView.Get()
+
+		var list []agent.SessionInfo
+		for _, t := range threads {
+			if filter == "运行中" && !t.Running {
+				continue
+			}
+			if q != "" && !strings.Contains(strings.ToLower(threadTitle(t)), q) {
+				continue
+			}
+			list = append(list, t)
+		}
+		if len(list) == 0 {
+			msg := "还没有会话"
+			if q != "" {
+				msg = "没有匹配的会话"
+			} else if filter == "运行中" {
+				msg = "没有运行中的会话"
+			}
+			ui.Text(msg).Style(smallMuted)
+			return
+		}
+
+		if view == 0 {
+			var order []string
+			add := func(p string) {
+				if p == "" {
+					return
+				}
+				for _, x := range order {
+					if x == p {
+						return
+					}
+				}
+				order = append(order, p)
+			}
+			add(ws)
+			for _, w := range workspacesList {
+				add(w)
+			}
+			for _, t := range list {
+				add(projectOf(t, ws))
+			}
+			for _, p := range order {
+				var group []agent.SessionInfo
+				for _, t := range list {
+					if projectOf(t, ws) == p {
+						group = append(group, t)
+					}
+				}
+				if len(group) == 0 {
+					continue
+				}
+				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(4), s.Padding(4, 6)).Children(func() {
+					ui.Text(shortPath(p)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Grow(1))
+					ui.Text(fmt.Sprintf("%d", len(group))).Style(smallMuted)
+				})
+				for _, t := range group {
+					a.threadItem(t, activeID == t.ID, false, ws)
+				}
+			}
+			return
+		}
+		for _, t := range list {
+			a.threadItem(t, activeID == t.ID, true, ws)
+		}
+	})
+}
+
+func (a *App) threadItem(t agent.SessionInfo, active bool, showProject bool, ws string) {
+	bg := s.Background(s.Transparent)
+	if active {
+		bg = s.Background(s.Palette.SurfaceHover)
+	}
+	ui.Row().Style(itemRow, bg).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Cursor(s.CursorPointer), s.Gap(1)).
+			OnClick(func() { a.selectThread(t.ID) }).Children(func() {
+			ui.Text(threadTitle(t)).Style(s.FontSize(13))
+			meta := timeLabel(t.LastActive)
+			if t.Running {
+				meta = "● 运行中 · " + meta
+			}
+			if showProject {
+				if p := shortPath(projectOf(t, ws)); p != "" {
+					meta = p + " · " + meta
+				}
+			}
+			ui.Text(meta).Style(smallMuted)
+		})
+		ui.Button("×").Tooltip("删除会话").OnClick(func() {
+			a.deleteID = t.ID
+			a.deleteOpen.Set(true)
+		})
+	})
+}
+
+// dialogs 全局对话框：删除会话确认、放弃未保存设置确认、项目信任确认。
+func (a *App) dialogs() {
+	ui.Dialog(a.deleteOpen, func(panel ui.Element) {
+		panel.Style(s.Width(420), s.Padding(20), s.Gap(12))
+		ui.Text("删除会话？").Style(s.FontSize(16), s.FontWeight(s.Bold))
+		ui.Text(deleteDescription(a)).Style(mutedText)
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").OnClick(func() { a.deleteOpen.Set(false) })
+			ui.PrimaryButton("删除").OnClick(func() {
+				id := a.deleteID
+				a.deleteOpen.Set(false)
+				a.deleteThread(id)
+			})
+		})
+	})
+
+	ui.Dialog(a.leaveOpen, func(panel ui.Element) {
+		panel.Style(s.Width(420), s.Padding(20), s.Gap(12))
+		ui.Text("放弃未保存的设置？").Style(s.FontSize(16), s.FontWeight(s.Bold))
+		ui.Text("设置页还有未保存的修改，返回对话后这些修改会丢失。").Style(mutedText)
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").OnClick(func() { a.leaveOpen.Set(false) })
+			ui.PrimaryButton("放弃并返回").OnClick(func() {
+				a.leaveOpen.Set(false)
+				a.settingsDirty.Set(false)
+				a.page.Set("chat")
+			})
+		})
+	})
+
+	ui.Dialog(a.trustOpen, func(panel ui.Element) {
+		panel.Style(s.Width(560), s.Padding(20), s.Gap(12))
+		ui.Dynamic(func() {
+			st := a.trustStatus.Get()
+			if st == nil {
+				return
+			}
+			blocked := st.Status == config.ProjectBlocked
+			if blocked {
+				ui.Text("项目配置已被审计拉黑").Style(s.FontSize(16), s.FontWeight(s.Bold))
+			} else {
+				ui.Text("是否信任此项目配置？").Style(s.FontSize(16), s.FontWeight(s.Bold))
+			}
+			ui.Text("项目根：" + st.Root).Style(mutedText)
+			ui.Text("`.aidog` 中的 Agent / MCP / Skill 等同可执行配置，加载前需要确认来源可信。高危配置会被自动拉黑并禁止加载。").Style(mutedText)
+			ui.Text(fmt.Sprintf("高危 %d · 中危 %d · 低危 %d", st.Audit.HighCount, st.Audit.MediumCount, st.Audit.LowCount)).Style(smallMuted)
+			if len(st.Audit.Findings) > 0 {
+				ui.ScrollView().Style(s.MaxHeight(180)).Children(func() {
+					for _, f := range st.Audit.Findings {
+						ui.Text(fmt.Sprintf("[%s] %s · %s · %s", f.Severity, f.Rule, f.File, f.Evidence)).Style(smallMuted)
+					}
+				})
+			}
+			if msg := a.trustError.Get(); msg != "" {
+				ui.Text("操作失败："+msg).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+			}
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button("暂不信任").Disabled(a.trustBusy).OnClick(a.dismissTrust)
+				if blocked {
+					ui.Show(a.trustConfirm, func() {
+						ui.PrimaryButton("确认解除拉黑并信任").Disabled(a.trustBusy).OnClick(a.unblockTrustProject)
+					}, func() {
+						ui.PrimaryButton("解除拉黑并信任…").Disabled(a.trustBusy).OnClick(func() { a.trustConfirm.Set(true) })
+					})
+				} else {
+					ui.PrimaryButton("信任并加载").Disabled(a.trustBusy).OnClick(a.trustProject)
+				}
+			})
+		})
+	})
+	a.tk.dialogs()
+	a.rv.dialogs()
+}
+
+// deleteDescription 删除确认框的描述文本。
+func deleteDescription(a *App) string {
+	for _, t := range a.threads.Peek() {
+		if t.ID == a.deleteID {
+			return fmt.Sprintf("「%s」的对话记录将被删除，且无法恢复。", threadTitle(t))
+		}
+	}
+	return "该会话的对话记录将被删除，且无法恢复。"
+}
+
+// ---- 辅助函数 ----
+
+func threadTitle(t agent.SessionInfo) string {
+	if strings.TrimSpace(t.Title) == "" {
+		return "新会话"
+	}
+	return t.Title
+}
+
+func projectOf(t agent.SessionInfo, current string) string {
+	if t.WorkspacePath != "" {
+		return t.WorkspacePath
+	}
+	return current
+}
+
+func shortPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	trimmed := strings.TrimRight(p, `\/`)
+	parts := strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) <= 1 {
+		return p
+	}
+	return parts[len(parts)-1]
+}
+
+func timeLabel(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	t := time.UnixMilli(ms)
+	now := time.Now()
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return fmt.Sprintf("%d/%d", int(t.Month()), t.Day())
+}
