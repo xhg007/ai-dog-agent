@@ -30,6 +30,8 @@ var helpMarkdown = strings.Join([]string{
 	"- **图片附件**：输入区「图片」按钮可选择本地图片（png / jpg / jpeg / gif / webp），单条消息最多 6 张、单张不超过 10 MB；发送时随消息以多模态输入传给模型（需要模型支持视觉输入）。",
 	"- **模型切换**：输入框下方模型下拉可切换当前模型（下一轮生效）；Agent 执行中发送按钮变为「中断」。",
 	"- **文本工具调用**：模型正文里直接输出的 `<tool_call>…</tool_call>` 文本会被解析为可折叠的「文本调用 · 未执行」卡片，仅作展示、不会被执行。",
+	"- **数学公式**：Markdown 支持 `$...$` / `\\(...\\)` 行内公式与 `$$...$$` / `\\[...\\]` 块级公式（TeX 语法，按系统数学字体排版，如 `\\frac`、`\\sqrt`、上下标、矩阵与 `aligned` 环境）。",
+	"- **思维导图**：`mindmap` 代码块按缩进大纲渲染为思维导图（首行为中心主题，缩进或列表层级为分支，也可写 Mermaid `mindmap` 文本）；分支可折叠、节点可点击选中。",
 	"",
 	"## 模型与供应商",
 	"",
@@ -113,11 +115,12 @@ var helpMarkdown = strings.Join([]string{
 }, "\n")
 
 // helpMarkdownOptions 帮助页 Markdown 渲染选项。
-var helpMarkdownOptions = func() markdown.Options {
-	o := markdown.Options{PreserveLineBreaks: true}
-	enableMath(&o)
-	return o
-}()
+var helpMarkdownOptions = markdown.Options{PreserveLineBreaks: true}
+
+func init() {
+	enableMath(&helpMarkdownOptions)
+	enableMindmap(&helpMarkdownOptions)
+}
 
 // helpTab 设置页「帮助」：以 Markdown 文档展示使用说明书。
 func (s *settingsState) helpTab() {

@@ -214,6 +214,7 @@ func newThreadState(a *App) *threadState {
 	}
 	t.md.PreserveLineBreaks = true
 	enableMath(&t.md)
+	enableMindmap(&t.md)
 	return t
 }
 

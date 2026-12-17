@@ -3,39 +3,9 @@ package nativeui
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
-
-func TestTexToUnicode(t *testing.T) {
-	cases := []struct {
-		tex  string
-		want string
-	}{
-		{`\frac{a}{b}`, "a/b"},
-		{`\frac{x+1}{2}`, "(x+1)/2"},
-		{`x^2 + y^2 = z^2`, "x² + y² = z²"},
-		{`\alpha + \beta \leq \gamma`, "α + β ≤ γ"},
-		{`\sqrt{x}`, "√x"},
-		{`\sqrt{x+1}`, "√(x+1)"},
-		{`\sqrt[3]{x}`, "³√x"},
-		{`\sum_{i=1}^{n} i`, "∑ᵢ₌₁ⁿ i"},
-		{`\text{速度} = \frac{d}{t}`, "速度 = d/t"},
-		{`E = mc^2`, "E = mc²"},
-		{`x^{n+1}`, "xⁿ⁺¹"},
-		{`x_{10}`, "x₁₀"},
-		{`\left( x \right)`, "( x )"},
-		{`a \\ b`, "a\nb"},
-		{`\foo`, "foo"},
-		{`\frac{\alpha}{2}`, "α/2"},
-		{`3 \times 4 \div 2`, "3 × 4 ÷ 2"},
-		{`\sum_{k=0}^{\infty} a_k`, "∑ₖ₌₀∞ aₖ"},
-	}
-	for _, c := range cases {
-		if got := texToUnicode(c.tex); got != c.want {
-			t.Errorf("texToUnicode(%q) = %q, want %q", c.tex, got, c.want)
-		}
-	}
-}
 
 func TestEnableMath(t *testing.T) {
 	var o markdown.Options
@@ -45,5 +15,45 @@ func TestEnableMath(t *testing.T) {
 	}
 	if o.Extensions == 0 {
 		t.Fatal("Extensions 应为非零（含默认扩展与 ExtDollarMath）")
+	}
+}
+
+func TestMathInlineView(t *testing.T) {
+	var obj markdown.InlineObject
+	var ok bool
+	ui.NewTester(func() {
+		obj, ok = mathInlineView(`\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`, 14)
+	}, 400, 120)
+	if !ok {
+		t.Fatal("mathInlineView 应返回 ok=true")
+	}
+	if obj.Width <= 0 || obj.Height+obj.Depth <= 0 {
+		t.Fatalf("行内公式尺寸异常：width=%v height=%v depth=%v", obj.Width, obj.Height, obj.Depth)
+	}
+	if obj.Draw == nil {
+		t.Fatal("行内公式缺少 Draw 回调")
+	}
+	if _, ok := mathInlineView("", 14); ok {
+		t.Fatal("空公式应返回 ok=false")
+	}
+}
+
+func TestMathMarkdownRendering(t *testing.T) {
+	o := markdown.Options{}
+	enableMath(&o)
+	src := "块公式：\n\n$$\n\\frac{a}{b} + x^2\n$$\n\n行内 $a_i$ 结束。"
+	tt := ui.NewTester(func() {
+		markdown.View(src, &o)
+	}, 500, 400)
+	// 块级公式以 Label 暴露 TeX 源文本，行内公式在文本中占位。
+	found := false
+	for _, s := range tt.Texts() {
+		if s == `\frac{a}{b} + x^2` {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("未找到块级公式渲染节点：%q", tt.Texts())
 	}
 }
