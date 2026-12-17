@@ -565,6 +565,13 @@ var (
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
 		s.Padding(6, 8), s.Radius(6),
 	)
+	projectHeader = s.Of(
+		s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center),
+		s.Padding(8, 10), s.Radius(8),
+		s.Background(s.Palette.Background),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
 )
 
 // ---- 主视图 ----
@@ -712,41 +719,57 @@ func (a *App) threadList() {
 			for _, t := range list {
 				add(projectOf(t, ws))
 			}
-			for _, p := range order {
-				var group []agent.SessionInfo
-				for _, t := range list {
-					if projectOf(t, ws) == p {
-						group = append(group, t)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				for _, p := range order {
+					var group []agent.SessionInfo
+					for _, t := range list {
+						if projectOf(t, ws) == p {
+							group = append(group, t)
+						}
 					}
-				}
-				if len(group) == 0 {
-					continue
-				}
-				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(4), s.Padding(4, 6), s.Cursor(s.CursorPointer)).
-					OnClick(func() {
-						a.collapsedProjects[p] = !a.collapsedProjects[p]
-						a.collapseRev.Update(func(v int) int { return v + 1 })
-					}).Children(func() {
-					caret := "▾"
-					if a.collapsedProjects[p] {
-						caret = "▸"
+					if len(group) == 0 {
+						continue
 					}
-					ui.Text(caret).Style(smallMuted)
-					ui.Text(shortPath(p)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-					ui.Text(fmt.Sprintf("%d", len(group))).Style(smallMuted)
-				})
-				if a.collapsedProjects[p] {
-					continue
+					a.projectGroup(p, group, activeID, ws)
 				}
-				for _, t := range group {
-					a.threadItem(t, activeID == t.ID, false, ws)
-				}
-			}
+			})
 			return
 		}
 		for _, t := range list {
 			a.threadItem(t, activeID == t.ID, true, ws)
 		}
+	})
+}
+
+// projectGroup 项目分组：卡片式标题（折叠箭头、项目名、会话数徽章）与缩进的会话列表。
+func (a *App) projectGroup(p string, group []agent.SessionInfo, activeID, ws string) {
+	collapsed := a.collapsedProjects[p]
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		ui.Row().Style(projectHeader).Tooltip(p).OnClick(func() {
+			a.collapsedProjects[p] = !a.collapsedProjects[p]
+			a.collapseRev.Update(func(v int) int { return v + 1 })
+		}).Children(func() {
+			caret := "▾"
+			if collapsed {
+				caret = "▸"
+			}
+			ui.Text(caret).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(shortPath(p)).Style(
+				s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1),
+			)
+			ui.Text(fmt.Sprintf("%d", len(group))).Style(
+				s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted),
+				s.Padding(2, 8), s.Radius(10), s.Background(s.Palette.SurfaceHover),
+			)
+		})
+		if collapsed {
+			return
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(1), s.PaddingLeft(6), s.MarginTop(2)).Children(func() {
+			for _, t := range group {
+				a.threadItem(t, activeID == t.ID, false, ws)
+			}
+		})
 	})
 }
 
