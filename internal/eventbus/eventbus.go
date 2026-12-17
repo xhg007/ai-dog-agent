@@ -24,6 +24,7 @@ const (
 	EvAgentMessage      = "agent_message"      // Agent 私聊消息
 	EvAgentSmith        = "agent_smith"        // agent-smith 优化事件
 	EvContextCompressed = "context_compressed" // 上下文压缩事件
+	EvPlanUpdate        = "plan_update"        // 执行计划更新（update_plan 工具）
 )
 
 // TaskStateData 任务状态载荷（由 task.Manager 的状态迁移统一发出并落库 task_events）。
@@ -126,6 +127,18 @@ type ContextCompressedData struct {
 	AfterTokens  int    `json:"afterTokens"`
 	Strategy     string `json:"strategy"` // summary | truncate
 	Summarized   int    `json:"summarized,omitempty"`
+}
+
+// PlanStepData 计划中的一步：标题与状态（pending / in_progress / done）。
+type PlanStepData struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// PlanUpdateData 执行计划更新事件载荷（由 update_plan 工具发出）。
+type PlanUpdateData struct {
+	Title string         `json:"title,omitempty"`
+	Steps []PlanStepData `json:"steps"`
 }
 
 // ApprovalRequestData 审批请求载荷。

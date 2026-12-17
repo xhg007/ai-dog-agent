@@ -159,6 +159,11 @@ type threadState struct {
 	queue       *ui.Signal[[]queuedMsg]
 	queueFolded *ui.Signal[bool]
 
+	// 当前任务的执行计划（由 update_plan 工具通过 plan_update 事件推送）。
+	planTitle    *ui.Signal[string]
+	planSteps    *ui.Signal[[]planStep]
+	planShowDone *ui.Signal[bool]
+
 	nextID      int
 	list        *ui.ListElement[*uiMsg, int]
 	inputEl     *ui.TextAreaElement
@@ -202,6 +207,10 @@ func newThreadState(a *App) *threadState {
 
 		queue:       ui.NewSignalFunc[[]queuedMsg](nil, nil),
 		queueFolded: ui.NewSignal(false),
+
+		planTitle:    ui.NewSignal(""),
+		planSteps:    ui.NewSignalFunc[[]planStep](nil, nil),
+		planShowDone: ui.NewSignal(false),
 	}
 	t.md.PreserveLineBreaks = true
 	return t
@@ -250,6 +259,9 @@ func (t *threadState) load(id string) {
 	t.modelQuery.Set("")
 	t.queue.Set(nil)
 	t.queueFolded.Set(false)
+	t.planTitle.Set("")
+	t.planSteps.Set(nil)
+	t.planShowDone.Set(false)
 	if id == "" {
 		return
 	}
@@ -751,6 +763,15 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 			t.modelName.Set(d.To)
 		}
 		t.appendMsg(simpleMsg("system", fmt.Sprintf("⚠ 主模型不可用，已切换到「%s」（%s）", d.To, d.Reason)))
+
+	case eventbus.EvPlanUpdate:
+		d, _ := ev.Data.(eventbus.PlanUpdateData)
+		t.planTitle.Set(d.Title)
+		steps := make([]planStep, 0, len(d.Steps))
+		for _, st := range d.Steps {
+			steps = append(steps, planStep{Title: st.Title, Status: planStatus(st.Status)})
+		}
+		t.planSteps.Set(steps)
 	}
 }
 
@@ -1034,6 +1055,9 @@ func (a *App) threadPage() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(560)).Children(func() {
 		t.headerView()
 		ui.Box().Style(divider)
+		ui.Show(func() bool { return len(t.planSteps.Get()) > 0 }, func() {
+			t.planView()
+		})
 		ui.Show(func() bool { return len(t.activeAgents.Get()) > 0 }, func() {
 			t.agentActivityView()
 		})

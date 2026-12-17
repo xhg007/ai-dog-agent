@@ -473,6 +473,12 @@ func (s *ChatService) initAgentLocked(sess *chatSession) error {
 		}
 		extraTools = append(extraTools, msgTool)
 	}
+	// 主 Agent 的计划工具：提交/更新当前任务的执行计划（前端展示计划卡片）。
+	if planTool, perr := UpdatePlanTool(s.bus, sess.id); perr == nil {
+		extraTools = append(extraTools, planTool)
+	} else {
+		slog.Warn("注册 update_plan 工具失败", "err", perr)
+	}
 	var ag adk.Agent
 	if s.ws.IsSet() {
 		// workspace 已设置：主 Agent 携带 explorer 分派工具 + 写操作审批工具 + 执行工具 + MCP 工具
