@@ -24,6 +24,7 @@ import (
 	"ai-dog-agent/internal/eventbus"
 	"ai-dog-agent/internal/llm"
 	"ai-dog-agent/internal/mcp"
+	"ai-dog-agent/internal/question"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
 	"ai-dog-agent/internal/tools"
@@ -39,12 +40,13 @@ type ChatService struct {
 	bus        *eventbus.Bus
 	appr       *approval.Manager
 	backupRoot string
-	store      *sessionStore // 会话持久化（一个会话一个 JSON 文件）
-	tasks      *task.Manager // 任务生命周期（M5；nil 时跳过任务记录，仅事件推送）
-	mcpMgr     *mcp.Manager  // 外部 MCP Server 连接（nil 时不接入 MCP 工具）
-	registry   *Registry     // work agent 私聊会话（按 session/agent 保存）
-	smith      *Smith        // agent-smith 后台优化（nil 时不触发）
-	smithSeen  sync.Map      // taskID -> 已触发（防止同一任务重复运行 smith）
+	store      *sessionStore     // 会话持久化（一个会话一个 JSON 文件）
+	tasks      *task.Manager     // 任务生命周期（M5；nil 时跳过任务记录，仅事件推送）
+	mcpMgr     *mcp.Manager      // 外部 MCP Server 连接（nil 时不接入 MCP 工具）
+	registry   *Registry         // work agent 私聊会话（按 session/agent 保存）
+	question   *question.Manager // 向用户提问（ask_user 工具；nil 时不提供该工具）
+	smith      *Smith            // agent-smith 后台优化（nil 时不触发）
+	smithSeen  sync.Map          // taskID -> 已触发（防止同一任务重复运行 smith）
 
 	mu       sync.Mutex
 	sessions map[string]*chatSession
@@ -214,6 +216,13 @@ func (s *ChatService) ObserveAgents() []AgentObservation {
 	return s.registry.ListAll()
 }
 
+// SetQuestionManager 注入提问管理器（ask_user 工具使用）；应在启动 UI 前调用。
+func (s *ChatService) SetQuestionManager(mgr *question.Manager) {
+	s.mu.Lock()
+	s.question = mgr
+	s.mu.Unlock()
+}
+
 // DeleteSession 删除线程；正在执行的先中断。
 func (s *ChatService) DeleteSession(sessionID string) bool {
 	s.mu.Lock()
@@ -229,6 +238,9 @@ func (s *ChatService) DeleteSession(sessionID string) bool {
 	if s.appr != nil {
 		s.appr.CancelSession(sessionID)
 		s.appr.ForgetSession(sessionID)
+	}
+	if s.question != nil {
+		s.question.CancelSession(sessionID)
 	}
 	delete(s.sessions, sessionID)
 	if s.registry != nil {
@@ -478,6 +490,14 @@ func (s *ChatService) initAgentLocked(sess *chatSession) error {
 		extraTools = append(extraTools, planTool)
 	} else {
 		slog.Warn("注册 update_plan 工具失败", "err", perr)
+	}
+	// 主 Agent 的提问工具：需要用户确认方案或补充信息时向用户提问。
+	if s.question != nil {
+		if askTool, aerr := AskUserTool(s.question, sess.id); aerr == nil {
+			extraTools = append(extraTools, askTool)
+		} else {
+			slog.Warn("注册 ask_user 工具失败", "err", aerr)
+		}
 	}
 	var ag adk.Agent
 	if s.ws.IsSet() {

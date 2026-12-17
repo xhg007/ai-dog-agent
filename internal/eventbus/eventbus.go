@@ -25,6 +25,8 @@ const (
 	EvAgentSmith        = "agent_smith"        // agent-smith 优化事件
 	EvContextCompressed = "context_compressed" // 上下文压缩事件
 	EvPlanUpdate        = "plan_update"        // 执行计划更新（update_plan 工具）
+	EvQuestionRequest   = "question_request"   // 向用户提问（前端弹提问卡片）
+	EvQuestionAnswered  = "question_answered"  // 提问已回答（前端移除卡片）
 )
 
 // TaskStateData 任务状态载荷（由 task.Manager 的状态迁移统一发出并落库 task_events）。
@@ -139,6 +141,29 @@ type PlanStepData struct {
 type PlanUpdateData struct {
 	Title string         `json:"title,omitempty"`
 	Steps []PlanStepData `json:"steps"`
+}
+
+// QuestionOptionData 提问的一个可选项。
+type QuestionOptionData struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// QuestionRequestData 向用户提问事件载荷。
+type QuestionRequestData struct {
+	ID        string               `json:"id"`
+	SessionID string               `json:"sessionId,omitempty"`
+	AgentID   string               `json:"agentId,omitempty"`
+	Question  string               `json:"question"`
+	Options   []QuestionOptionData `json:"options,omitempty"`
+	Multi     bool                 `json:"multi,omitempty"`
+}
+
+// QuestionAnsweredData 提问回答事件载荷。
+type QuestionAnsweredData struct {
+	ID     string `json:"id"`
+	Chosen []int  `json:"chosen,omitempty"`
+	Other  string `json:"other,omitempty"`
 }
 
 // ApprovalRequestData 审批请求载荷。

@@ -30,6 +30,7 @@ type Deps struct {
 	Config        *service.ConfigService
 	Workspace     *service.WorkspaceService
 	Approval      *service.ApprovalService
+	Question      *service.QuestionService
 	Tasks         *service.TaskService
 	MCP           *service.MCPService
 	Observability *service.ObservabilityService
@@ -45,6 +46,16 @@ type pendingApproval struct {
 	Tool      string
 	Path      string
 	Preview   string
+}
+
+// pendingQuestion 待回答提问（按会话归集到对话页展示）。
+type pendingQuestion struct {
+	ID        string
+	SessionID string
+	AgentID   string
+	Question  string
+	Options   []eventbus.QuestionOptionData
+	Multi     bool
 }
 
 // App 持有原生 UI 的全部状态与视图。
@@ -64,6 +75,7 @@ type App struct {
 	searchQuery   *ui.Signal[string]
 	filter        *ui.Signal[string] // 全部 | 运行中
 	approvals     *ui.Signal[[]pendingApproval]
+	questions     *ui.Signal[[]pendingQuestion]
 	reviewOpen    *ui.Signal[bool]
 	settingsDirty *ui.Signal[bool]
 
@@ -128,6 +140,7 @@ func New(deps Deps) *App {
 		searchQuery:       ui.NewSignal(""),
 		filter:            ui.NewSignal("全部"),
 		approvals:         ui.NewSignalFunc[[]pendingApproval](nil, nil),
+		questions:         ui.NewSignalFunc[[]pendingQuestion](nil, nil),
 		reviewOpen:        ui.NewSignal(reviewOpen),
 		settingsDirty:     ui.NewSignal(false),
 		sidebarOpen:       ui.NewSignal(sidebarOpen),
@@ -198,6 +211,7 @@ func (a *App) initState() {
 	a.workspaces.Set(a.deps.Workspace.ListWorkspaces())
 	a.wsPath.Set(a.deps.Workspace.GetWorkspace())
 	a.loadPendingApprovals()
+	a.loadPendingQuestions()
 
 	if ts := a.threads.Peek(); len(ts) > 0 {
 		a.activeID.Set(ts[0].ID)
@@ -239,6 +253,38 @@ func (a *App) loadPendingApprovals() {
 	a.approvals.Set(cur)
 }
 
+// loadPendingQuestions 对账当前待回答的提问（恢复重启前遗留的提问卡片）。
+func (a *App) loadPendingQuestions() {
+	if a.deps.Question == nil {
+		return
+	}
+	pending := a.deps.Question.ListPending()
+	if len(pending) == 0 {
+		return
+	}
+	cur := a.questions.Peek()
+	for _, p := range pending {
+		if p.SessionID == "" {
+			continue
+		}
+		exists := false
+		for _, x := range cur {
+			if x.ID == p.ID {
+				exists = true
+				break
+			}
+		}
+		if exists {
+			continue
+		}
+		cur = append(cur, pendingQuestion{
+			ID: p.ID, SessionID: p.SessionID, AgentID: p.AgentID,
+			Question: p.Question, Options: p.Options, Multi: p.Multi,
+		})
+	}
+	a.questions.Set(cur)
+}
+
 // post 把 fn 投递到主线程（从后台 goroutine 调用）。
 func (a *App) post(fn func()) {
 	if c := a.ctx.Load(); c != nil {
@@ -270,6 +316,17 @@ func (a *App) applyEvent(ev eventbus.Event) {
 	case eventbus.EvApprovalDecided:
 		if d, ok := ev.Data.(eventbus.ApprovalDecidedData); ok {
 			a.removeApproval(d.ID)
+		}
+	case eventbus.EvQuestionRequest:
+		if d, ok := ev.Data.(eventbus.QuestionRequestData); ok {
+			a.addQuestion(pendingQuestion{
+				ID: d.ID, SessionID: d.SessionID, AgentID: d.AgentID,
+				Question: d.Question, Options: d.Options, Multi: d.Multi,
+			})
+		}
+	case eventbus.EvQuestionAnswered:
+		if d, ok := ev.Data.(eventbus.QuestionAnsweredData); ok {
+			a.removeQuestion(d.ID)
 		}
 	case eventbus.EvChatStarted, eventbus.EvChatDone, eventbus.EvChatError, eventbus.EvTaskState:
 		// chat_delta 每个 token 都会来，绝不能在这里刷新会话列表。
@@ -317,6 +374,30 @@ func (a *App) removeApproval(id string) {
 		}
 	}
 	a.approvals.Set(next)
+}
+
+func (a *App) addQuestion(q pendingQuestion) {
+	cur := a.questions.Peek()
+	for _, x := range cur {
+		if x.ID == q.ID {
+			return
+		}
+	}
+	next := make([]pendingQuestion, 0, len(cur)+1)
+	next = append(next, cur...)
+	next = append(next, q)
+	a.questions.Set(next)
+}
+
+func (a *App) removeQuestion(id string) {
+	cur := a.questions.Peek()
+	next := make([]pendingQuestion, 0, len(cur))
+	for _, x := range cur {
+		if x.ID != id {
+			next = append(next, x)
+		}
+	}
+	a.questions.Set(next)
 }
 
 // refreshThreads 刷新会话列表（只读内存与磁盘元数据，主线程同步完成）。

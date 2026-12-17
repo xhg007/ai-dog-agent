@@ -23,6 +23,7 @@ import (
 	"ai-dog-agent/internal/logging"
 	"ai-dog-agent/internal/mcp"
 	"ai-dog-agent/internal/nativeui"
+	"ai-dog-agent/internal/question"
 	"ai-dog-agent/internal/service"
 	"ai-dog-agent/internal/store"
 	"ai-dog-agent/internal/task"
@@ -99,14 +100,17 @@ func run() error {
 	defer shutdownTracing(context.Background())
 
 	apprMgr := approval.New(bus)
+	questionMgr := question.New(bus)
 	taskMgr := task.New(statDB, writer, bus)
 	// 外部 MCP Server：按配置懒连接；应用退出时关闭子进程
 	mcpMgr := mcp.NewManager(apprMgr)
 	defer mcpMgr.Close()
 	chatSvc := agent.NewChatService(cfgMgr, wsMgr, bus, apprMgr, backupRoot, sessionDir, taskMgr, mcpMgr)
+	chatSvc.SetQuestionManager(questionMgr)
 	cfgSvc := service.NewConfigService(cfgMgr, wsMgr)
 	wsSvc := service.NewWorkspaceService(cfgMgr, wsMgr)
 	apprSvc := service.NewApprovalService(apprMgr, wsMgr, backupRoot)
+	questionSvc := service.NewQuestionService(questionMgr)
 	mcpSvc := service.NewMCPService(wsMgr, mcpMgr)
 	taskSvc := service.NewTaskService(taskMgr)
 	// 观测窗口由原生 UI 层创建/聚焦；通过闭包注入，避免服务层依赖 UI 实现。
@@ -124,6 +128,7 @@ func run() error {
 		Config:        cfgSvc,
 		Workspace:     wsSvc,
 		Approval:      apprSvc,
+		Question:      questionSvc,
 		Tasks:         taskSvc,
 		MCP:           mcpSvc,
 		Observability: obsSvc,

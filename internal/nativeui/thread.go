@@ -1063,7 +1063,7 @@ func (a *App) threadPage() {
 		})
 		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(func() bool {
-				return len(t.msgs.Get()) == 0 && len(a.approvals.Get()) == 0 && !t.awaiting.Get()
+				return len(t.msgs.Get()) == 0 && len(a.approvals.Get()) == 0 && len(a.questions.Get()) == 0 && !t.awaiting.Get()
 			}, func() {
 				t.emptyView()
 			}, func() {
@@ -1091,6 +1091,15 @@ func (a *App) threadPage() {
 				}
 				for i, p := range list {
 					t.approvalCard(p, i == len(list)-1)
+				}
+			})
+			ui.Dynamic(func() {
+				active := a.activeID.Get()
+				for _, q := range a.questions.Get() {
+					if q.SessionID != active {
+						continue
+					}
+					t.questionCard(q)
 				}
 			})
 		})
@@ -1590,6 +1599,21 @@ func (t *threadState) composerView() {
 						for i, p := range imgs {
 							i, p := i, p
 							t.composerImageChip(i, p)
+						}
+					})
+				})
+			})
+			// @ 引用文件的 token 芯片（可点击移除，参考 mention 组件）。
+			ui.Show(func() bool { return len(parseMentionRefs(t.input.Get())) > 0 }, func() {
+				ui.Dynamic(func() {
+					refs := parseMentionRefs(t.input.Get())
+					if len(refs) == 0 {
+						return
+					}
+					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
+						for _, ref := range refs {
+							ref := ref
+							t.mentionChip(ref)
 						}
 					})
 				})
