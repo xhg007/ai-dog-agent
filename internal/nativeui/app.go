@@ -65,6 +65,11 @@ type App struct {
 	reviewOpen    *ui.Signal[bool]
 	settingsDirty *ui.Signal[bool]
 
+	sidebarOpen       *ui.Signal[bool]
+	collapseRev       *ui.Signal[int]
+	collapsedProjects map[string]bool
+	searchEl          *ui.TextInputElement
+
 	// 对话框状态
 	deleteOpen   *ui.Signal[bool]
 	deleteID     string
@@ -88,25 +93,28 @@ type App struct {
 // New 创建原生 UI 应用层。
 func New(deps Deps) *App {
 	a := &App{
-		deps:          deps,
-		page:          ui.NewSignal("chat"),
-		sideView:      ui.NewSignal(0),
-		threads:       ui.NewSignalFunc[[]agent.SessionInfo](nil, nil),
-		activeID:      ui.NewSignal(""),
-		wsPath:        ui.NewSignal(""),
-		workspaces:    ui.NewSignalFunc[[]string](nil, nil),
-		searchQuery:   ui.NewSignal(""),
-		filter:        ui.NewSignal("全部"),
-		approvals:     ui.NewSignalFunc[[]pendingApproval](nil, nil),
-		reviewOpen:    ui.NewSignal(false),
-		settingsDirty: ui.NewSignal(false),
-		deleteOpen:    ui.NewSignal(false),
-		leaveOpen:     ui.NewSignal(false),
-		trustOpen:     ui.NewSignal(false),
-		trustStatus:   ui.NewSignal[*config.ProjectStatus](nil),
-		trustBusy:     ui.NewSignal(false),
-		trustConfirm:  ui.NewSignal(false),
-		trustError:    ui.NewSignal(""),
+		deps:              deps,
+		page:              ui.NewSignal("chat"),
+		sideView:          ui.NewSignal(0),
+		threads:           ui.NewSignalFunc[[]agent.SessionInfo](nil, nil),
+		activeID:          ui.NewSignal(""),
+		wsPath:            ui.NewSignal(""),
+		workspaces:        ui.NewSignalFunc[[]string](nil, nil),
+		searchQuery:       ui.NewSignal(""),
+		filter:            ui.NewSignal("全部"),
+		approvals:         ui.NewSignalFunc[[]pendingApproval](nil, nil),
+		reviewOpen:        ui.NewSignal(false),
+		settingsDirty:     ui.NewSignal(false),
+		sidebarOpen:       ui.NewSignal(true),
+		collapseRev:       ui.NewSignal(0),
+		collapsedProjects: map[string]bool{},
+		deleteOpen:        ui.NewSignal(false),
+		leaveOpen:         ui.NewSignal(false),
+		trustOpen:         ui.NewSignal(false),
+		trustStatus:       ui.NewSignal[*config.ProjectStatus](nil),
+		trustBusy:         ui.NewSignal(false),
+		trustConfirm:      ui.NewSignal(false),
+		trustError:        ui.NewSignal(""),
 	}
 	a.th = newThreadState(a)
 	a.st = newSettingsState(a)
@@ -317,6 +325,9 @@ func (a *App) browseWorkspace() {
 			a.wsPath.Set(p)
 			a.refreshWorkspaces()
 			a.checkTrust()
+			if a.reviewOpen.Peek() {
+				a.rv.refresh()
+			}
 		})
 	}()
 }
@@ -419,6 +430,36 @@ func (a *App) toggleReview() {
 	}
 }
 
+// toggleSidebar 显示/隐藏左侧栏。
+func (a *App) toggleSidebar() {
+	a.sidebarOpen.Set(!a.sidebarOpen.Peek())
+}
+
+// focusSearch 聚焦侧栏会话搜索框（必要时先展开侧栏）。
+func (a *App) focusSearch() {
+	if !a.sidebarOpen.Peek() {
+		a.sidebarOpen.Set(true)
+	}
+	if c := ui.Current(); c != nil {
+		c.Post(func() {
+			if a.searchEl != nil {
+				a.searchEl.Focus()
+			}
+		})
+		return
+	}
+	if a.searchEl != nil {
+		a.searchEl.Focus()
+	}
+}
+
+// toast 显示一条轻提示（需在主线程调用；后台 goroutine 先经 post 投递）。
+func (a *App) toast(msg string) {
+	if c := a.ctx.Load(); c != nil {
+		c.Toast(msg)
+	}
+}
+
 // OpenObservabilityWindow 打开或聚焦观测台窗口（单例）。
 func (a *App) OpenObservabilityWindow() error {
 	for _, w := range mygo.Windows() {
@@ -435,7 +476,7 @@ func (a *App) OpenObservabilityWindow() error {
 	a.obsMu.Lock()
 	a.obs = o
 	a.obsMu.Unlock()
-	mygo.NewWindow(mygo.WindowOptions{
+	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:           observabilityWindowName,
 		Width:           1100,
 		Height:          760,
@@ -444,6 +485,8 @@ func (a *App) OpenObservabilityWindow() error {
 		BackgroundColor: "#0d1117",
 		Content:         ui.View(o.view),
 	})
+	// 窗口重新获得焦点时对账一次快照（主窗口可能新建了会话或 Agent）。
+	w.OnFocus(func() { o.refresh() })
 	return nil
 }
 
@@ -482,9 +525,18 @@ var (
 func (a *App) view() {
 	a.ctx.Store(ui.Current())
 	ui.Shortcut(ui.Cmd, ui.KeyN, a.newThread)
+	ui.Shortcut(ui.Alt, ui.KeyN, a.newThread)
+	ui.Shortcut(ui.Cmd, ui.KeyComma, a.openSettings)
+	ui.Shortcut(ui.Cmd, ui.KeyK, a.focusSearch)
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.page.Peek() != "settings" || a.leaveOpen.Peek() || a.deleteOpen.Peek() || a.trustOpen.Peek() {
+			return
+		}
+		a.requestCloseSettings()
+	})
 
 	ui.Row().Style(fillRow).Children(func() {
-		a.sidebarView()
+		ui.Show(a.sidebarOpen, func() { a.sidebarView() })
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			ui.Show(func() bool { return a.page.Get() == "settings" }, func() {
 				a.settingsPage()
@@ -504,7 +556,10 @@ func (a *App) sidebarView() {
 			ui.Text("多 Agent 编码助手").Style(smallMuted)
 		})
 		ui.Button("＋ 新建会话").Style(s.Width(s.Fill)).Tooltip("快捷键 Ctrl+N").OnClick(a.newThread)
-		ui.TextInput(a.searchQuery).Placeholder("搜索会话").Label("搜索会话")
+		search := ui.TextInput(a.searchQuery)
+		search.Placeholder("搜索会话")
+		search.Label("搜索会话")
+		a.searchEl = search
 		ui.Segmented(a.sideView, "项目", "最近", "任务").Label("侧栏视图")
 		ui.Row().Style(rowGap8).Children(func() {
 			ui.Show(func() bool { return a.sideView.Get() != 2 }, func() {
@@ -528,12 +583,14 @@ func (a *App) sidebarView() {
 			})
 			ui.Button("设置").Style(s.Grow(1)).OnClick(a.openSettings)
 		})
+		ui.Text("v0.2").Style(smallMuted)
 	})
 }
 
 // threadList 会话列表：按项目分组（项目视图）或平铺（最近视图）。
 func (a *App) threadList() {
 	ui.Dynamic(func() {
+		_ = a.collapseRev.Get()
 		threads := a.threads.Get()
 		q := strings.ToLower(strings.TrimSpace(a.searchQuery.Get()))
 		filter := a.filter.Get()
@@ -593,10 +650,22 @@ func (a *App) threadList() {
 				if len(group) == 0 {
 					continue
 				}
-				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(4), s.Padding(4, 6)).Children(func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(4), s.Padding(4, 6), s.Cursor(s.CursorPointer)).
+					OnClick(func() {
+						a.collapsedProjects[p] = !a.collapsedProjects[p]
+						a.collapseRev.Update(func(v int) int { return v + 1 })
+					}).Children(func() {
+					caret := "▾"
+					if a.collapsedProjects[p] {
+						caret = "▸"
+					}
+					ui.Text(caret).Style(smallMuted)
 					ui.Text(shortPath(p)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Grow(1))
 					ui.Text(fmt.Sprintf("%d", len(group))).Style(smallMuted)
 				})
+				if a.collapsedProjects[p] {
+					continue
+				}
 				for _, t := range group {
 					a.threadItem(t, activeID == t.ID, false, ws)
 				}

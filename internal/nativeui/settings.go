@@ -214,6 +214,7 @@ func (a *App) settingsPage() {
 	s := a.st
 	ui.Column().Style(fillCol, sty.Padding(16), sty.Gap(10)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
+			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 			ui.Text("设置").Style(sty.FontSize(20), sty.FontWeight(sty.Bold))
 			ui.Show(a.settingsDirty, func() {
 				ui.Text("未保存").Style(sty.FontSize(12), sty.TextColor(sty.Palette.Warning))
@@ -571,6 +572,21 @@ func (s *settingsState) detectDialog() {
 				ui.Text(d.errMsg).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Danger))
 			}
 			if !d.loading && len(d.models) > 0 {
+				ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
+					ui.Button("全选").OnClick(func() {
+						for _, sel := range d.selected {
+							sel.Set(true)
+						}
+					})
+					ui.Button("全不选").OnClick(func() {
+						for _, sel := range d.selected {
+							sel.Set(false)
+						}
+					})
+					ui.Text(func() string {
+						return fmt.Sprintf("已选 %d / %d", selectedCount(d.selected), len(d.models))
+					}).Style(smallMuted)
+				})
 				ui.ScrollView().Style(sty.MaxHeight(280)).Children(func() {
 					for _, id := range d.models {
 						sel := d.selected[id]
@@ -1422,7 +1438,10 @@ func (s *settingsState) securityTab() {
 			})
 		}
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-			ui.TextInput(s.newWhitelist).Placeholder("程序名，如 node").Style(sty.Width(220))
+			in := ui.TextInput(s.newWhitelist)
+			in.Placeholder("程序名，如 node")
+			in.Style(sty.Width(220))
+			in.OnSubmit(s.addWhitelistEntry)
 			ui.Button("添加").OnClick(s.addWhitelistEntry)
 		})
 	})

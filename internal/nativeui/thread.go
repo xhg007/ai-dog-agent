@@ -205,6 +205,7 @@ func (t *threadState) load(id string) {
 		msgs = append(msgs, m)
 	}
 	t.msgs.Set(msgs)
+	t.app.post(func() { t.scrollEnd() })
 }
 
 func simpleMsg(role, content string) *uiMsg {
@@ -808,6 +809,8 @@ func (a *App) threadPage() {
 					t.list = ui.List(t.msgs, func(m *uiMsg) int { return m.id }, func(m *uiMsg, _ ui.ListRow) {
 						t.messageRow(m)
 					}).RowStyle(s.Padding(6, 16)).Style(s.Grow(1), s.MinHeight(0))
+					// 历史消息载入后滚动到底部（与原界面一致）。
+					t.app.post(func() { t.scrollEnd() })
 				})
 				ui.Show(t.awaiting, func() { t.thinkingRow() })
 				ui.Dynamic(func() {
@@ -830,6 +833,7 @@ func (a *App) threadPage() {
 func (t *threadState) headerView() {
 	a := t.app
 	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
+		ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 		ui.Text(func() string {
 			id := a.activeID.Get()
 			for _, th := range a.threads.Get() {
@@ -918,6 +922,7 @@ func (t *threadState) messageRow(m *uiMsg) {
 					ui.Button("复制").Tooltip("复制回复").OnClick(func() {
 						if c := ui.Current(); c != nil {
 							c.WriteClipboard(m.content.Peek())
+							c.Toast("已复制回复")
 						}
 					})
 				})

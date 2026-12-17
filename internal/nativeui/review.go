@@ -2,10 +2,12 @@ package nativeui
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -176,8 +178,12 @@ func (a *App) reviewPanel() {
 			}).OnClick(func() {
 				if c := ui.Current(); c != nil {
 					c.WriteClipboard(r.activeDiff())
+					c.Toast("已复制 diff")
 				}
 			})
+			ui.Button("导出").Tooltip("导出 diff 文件").Disabled(func() bool {
+				return r.activeDiff() == "" || r.loading.Get()
+			}).OnClick(r.exportDiff)
 			ui.Button("刷新").OnClick(r.refresh)
 		})
 		ui.Segmented(r.tab, "Diff", "任务", "文件").Label("审查视图")
@@ -243,6 +249,34 @@ func (a *App) reviewPanel() {
 			})
 		})
 	})
+}
+
+// exportDiff 通过系统保存对话框把当前 diff 写入 .diff 文件。
+func (r *reviewState) exportDiff() {
+	diff := r.activeDiff()
+	if diff == "" {
+		return
+	}
+	kind := "workspace"
+	if r.tab.Peek() == 1 {
+		kind = "task"
+	}
+	name := fmt.Sprintf("ai-dog-agent-%s-%s.diff", kind, time.Now().Format("20060102-150405"))
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      mygo.FocusedWindow(),
+			Title:       "导出 diff 文件",
+			DefaultPath: name,
+		})
+		if err != nil || path == "" {
+			return
+		}
+		if werr := os.WriteFile(path, []byte(diff), 0o644); werr != nil {
+			r.app.post(func() { r.app.toast("导出失败：" + werr.Error()) })
+			return
+		}
+		r.app.post(func() { r.app.toast("已导出 diff：" + path) })
+	}()
 }
 
 // dialogs 审查面板的回滚确认对话框。
