@@ -1,6 +1,7 @@
 package nativeui
 
 import (
+	"log/slog"
 	"os"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -18,6 +19,7 @@ type terminalState struct {
 	errMsg *ui.Signal[string]
 	exited *ui.Signal[bool]
 	dir    string
+	gen    int // 终端会话代次：忽略旧终端迟到的 OnTitle/OnExit 回调
 }
 
 func newTerminalState(a *App) *terminalState {
@@ -30,12 +32,15 @@ func newTerminalState(a *App) *terminalState {
 	}
 }
 
-// openTerminal 切换到终端页（首次进入时创建终端会话）。
+// openTerminal 切换到终端页；首次进入或上次终端已退出时创建/重启终端。
 func (a *App) openTerminal() {
 	if a.page.Peek() != "terminal" {
 		a.page.Set("terminal")
 	}
-	a.terminal.ensure()
+	t := a.terminal
+	if t.term == nil || t.exited.Peek() {
+		t.restart()
+	}
 }
 
 // ensure 确保终端已创建（工作目录取当前工作区，未设置则用户主目录）。
@@ -50,19 +55,32 @@ func (t *terminalState) ensure() {
 	t.dir = dir
 	t.errMsg.Set("")
 	t.exited.Set(false)
+	t.title.Set("")
+	// 递增代次：旧终端 Close/退出后的迟到回调不再影响新会话状态。
+	t.gen++
+	gen := t.gen
 	term, err := terminal.New(terminal.Options{
 		Dir: dir,
 		OnTitle: func(title string) {
-			t.app.post(func() { t.title.Set(title) })
+			t.app.post(func() {
+				if t.gen != gen {
+					return
+				}
+				t.title.Set(title)
+			})
 		},
 		OnExit: func(code int) {
 			t.app.post(func() {
+				if t.gen != gen {
+					return
+				}
 				t.exited.Set(true)
 				t.bump()
 			})
 		},
 	})
 	if err != nil {
+		slog.Warn("创建集成终端失败", "err", err)
 		t.errMsg.Set(err.Error())
 		t.bump()
 		return
@@ -75,8 +93,10 @@ func (t *terminalState) bump() {
 	t.rev.Update(func(v int) int { return v + 1 })
 }
 
-// restart 关闭旧终端会话并在当前工作目录重新启动。
+// restart 关闭旧终端会话并重新启动；Close 会触发旧会话的 OnExit，
+// 先递增代次使其迟到回调被忽略。
 func (t *terminalState) restart() {
+	t.gen++
 	if t.term != nil {
 		t.term.Close()
 		t.term = nil
@@ -87,6 +107,7 @@ func (t *terminalState) restart() {
 // close 关闭终端会话。
 func (t *terminalState) close() {
 	if t.term != nil {
+		t.gen++
 		t.term.Close()
 		t.term = nil
 	}
@@ -97,6 +118,7 @@ func (t *terminalState) resetForWorkspace() {
 	if t.term == nil {
 		return
 	}
+	t.gen++
 	t.term.Close()
 	t.term = nil
 	if t.app.page.Peek() == "terminal" {
@@ -107,7 +129,6 @@ func (t *terminalState) resetForWorkspace() {
 // terminalPage 集成终端页面。
 func (a *App) terminalPage() {
 	t := a.terminal
-	t.ensure()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(560)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
 			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
