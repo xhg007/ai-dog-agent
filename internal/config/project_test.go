@@ -157,6 +157,74 @@ func TestManagerEffective(t *testing.T) {
 	}
 }
 
+// TestInitProject 初始化 .aidog 目录骨架；重复调用幂等，已有文件不被覆盖。
+func TestInitProject(t *testing.T) {
+	if _, err := InitProject("  "); err == nil {
+		t.Fatal("空项目根应返回错误")
+	}
+	root := t.TempDir()
+	created, err := InitProject(root)
+	if err != nil {
+		t.Fatalf("InitProject: %v", err)
+	}
+	want := []string{".aidog/", ".aidog/main.yml", ".aidog/mcp_servers.yml", ".aidog/skills.yml", ".aidog/agents/"}
+	if strings.Join(created, ",") != strings.Join(want, ",") {
+		t.Fatalf("新建列表 = %v，期望 %v", created, want)
+	}
+	pc, err := LoadProject(root)
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	if pc.Main.AgentID == "" {
+		t.Fatal("main.yml 应固化项目 agent_id")
+	}
+	if st, err := os.Stat(filepath.Join(ProjectDir(root), "agents")); err != nil || !st.IsDir() {
+		t.Fatalf("缺少 agents 目录: %v", err)
+	}
+
+	// 重复调用：文件已存在，不再新建
+	again, err := InitProject(root)
+	if err != nil {
+		t.Fatalf("重复 InitProject: %v", err)
+	}
+	if len(again) != 0 {
+		t.Fatalf("重复初始化不应新建文件: %v", again)
+	}
+
+	// 已有内容不被覆盖
+	mainPath := filepath.Join(ProjectDir(root), "main.yml")
+	customMain := "agent_id: " + pc.Main.AgentID + "\nmodel: coder\n"
+	if err := os.WriteFile(mainPath, []byte(customMain), 0o600); err != nil {
+		t.Fatalf("写入 main.yml: %v", err)
+	}
+	skillsPath := filepath.Join(ProjectDir(root), "skills.yml")
+	if err := os.WriteFile(skillsPath, []byte("- id: keep\n  name: Keep\n"), 0o600); err != nil {
+		t.Fatalf("写入 skills.yml: %v", err)
+	}
+	touched, err := InitProject(root)
+	if err != nil || len(touched) != 0 {
+		t.Fatalf("已有文件时不应新建: touched=%v err=%v", touched, err)
+	}
+	if data, _ := os.ReadFile(mainPath); string(data) != customMain {
+		t.Fatalf("main.yml 被覆盖: %s", data)
+	}
+	if data, _ := os.ReadFile(skillsPath); !strings.Contains(string(data), "Keep") {
+		t.Fatalf("skills.yml 被覆盖: %s", data)
+	}
+
+	// 部分缺失时只补缺失项
+	if err := os.Remove(filepath.Join(ProjectDir(root), "mcp_servers.yml")); err != nil {
+		t.Fatalf("删除 mcp_servers.yml: %v", err)
+	}
+	partial, err := InitProject(root)
+	if err != nil {
+		t.Fatalf("补缺失项: %v", err)
+	}
+	if len(partial) != 1 || partial[0] != ".aidog/mcp_servers.yml" {
+		t.Fatalf("应只补 mcp_servers.yml，实际 %v", partial)
+	}
+}
+
 // TestModelConfigContextWindowJSON ContextWindow/IncludeUsage 序列化与默认窗口。
 func TestModelConfigContextWindowJSON(t *testing.T) {
 	yes := true

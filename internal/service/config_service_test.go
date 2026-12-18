@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"ai-dog-agent/internal/config"
@@ -44,6 +46,36 @@ func TestSaveConfigPreservesWorkspaceAndTrust(t *testing.T) {
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "m1" {
 		t.Fatalf("模型未保存: %+v", got.Models)
+	}
+}
+
+// TestInitProjectWithoutWorkspace 未打开项目时 InitProject 报错；打开后初始化 .aidog 骨架。
+func TestInitProjectWithoutWorkspace(t *testing.T) {
+	mgr, err := config.NewManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("创建配置: %v", err)
+	}
+	ws := workspace.New()
+	svc := NewConfigService(mgr, ws)
+	if _, err := svc.InitProject(); err == nil {
+		t.Fatal("未打开项目时应返回错误")
+	}
+	root := t.TempDir()
+	if err := ws.SetRoot(root); err != nil {
+		t.Fatalf("SetRoot: %v", err)
+	}
+	created, err := svc.InitProject()
+	if err != nil {
+		t.Fatalf("InitProject: %v", err)
+	}
+	if len(created) == 0 {
+		t.Fatal("首次初始化应创建配置骨架")
+	}
+	if _, err := os.Stat(filepath.Join(root, ".aidog", "main.yml")); err != nil {
+		t.Fatalf("缺少 main.yml: %v", err)
+	}
+	if agents, err := svc.GetProjectAgents(); err != nil || len(agents) != 0 {
+		t.Fatalf("新项目不应有子 Agent: %v err=%v", agents, err)
 	}
 }
 

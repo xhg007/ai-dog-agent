@@ -160,6 +160,73 @@ func EnsureProjectAgentID(root string) (string, error) {
 	return id, nil
 }
 
+// InitProject 初始化项目级 Agent 配置目录（.aidog/）：
+// 创建缺失的 main.yml（并固化项目主 Agent 的 agent_id）、mcp_servers.yml、skills.yml
+// 与 agents/ 目录；已有文件保持不变，不覆盖用户内容。
+// 返回本次新建的相对路径列表（/ 分隔，按创建顺序）。
+func InitProject(root string) ([]string, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, agentspec.ErrNoWorkspace
+	}
+	dir := ProjectDir(root)
+	var created []string
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("创建项目配置目录失败: %w", err)
+		}
+		created = append(created, ".aidog/")
+	} else if err != nil {
+		return nil, fmt.Errorf("检查项目配置目录失败: %w", err)
+	}
+
+	// main.yml：缺失时由 EnsureProjectAgentID 创建并固化 agent_id；
+	// 已存在但缺 agent_id 时也会补写（其他字段保留）。
+	mainPath := filepath.Join(dir, "main.yml")
+	_, mainErr := os.Stat(mainPath)
+	if mainErr != nil && !errors.Is(mainErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("检查 main.yml 失败: %w", mainErr)
+	}
+	if _, err := EnsureProjectAgentID(root); err != nil {
+		return nil, err
+	}
+	if errors.Is(mainErr, os.ErrNotExist) {
+		created = append(created, ".aidog/main.yml")
+	}
+
+	// mcp_servers.yml / skills.yml：缺失时写空列表模板，不覆盖已有内容。
+	templates := []struct {
+		name string
+		v    any
+	}{
+		{"mcp_servers.yml", []MCPServerConfig{}},
+		{"skills.yml", []SkillConfig{}},
+	}
+	for _, t := range templates {
+		p := filepath.Join(dir, t.name)
+		if _, err := os.Stat(p); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("检查 %s 失败: %w", t.name, err)
+		}
+		if err := writeYAMLAtomic(p, t.v); err != nil {
+			return nil, err
+		}
+		created = append(created, ".aidog/"+t.name)
+	}
+
+	// agents/：项目子 Agent 配置目录。
+	agentsDir := agentspec.Dir(root)
+	if _, err := os.Stat(agentsDir); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+			return nil, fmt.Errorf("创建 Agent 配置目录失败: %w", err)
+		}
+		created = append(created, ".aidog/agents/")
+	} else if err != nil {
+		return nil, fmt.Errorf("检查 Agent 配置目录失败: %w", err)
+	}
+	return created, nil
+}
+
 // MergeProject 把项目级配置合并进全局配置副本：
 //   - MCP Server / Skill：项目级与全局同 ID/Name 时项目级优先，其余追加；
 //   - 主 Agent 覆盖通过 Config.Project 暴露，由 agent 层解析；

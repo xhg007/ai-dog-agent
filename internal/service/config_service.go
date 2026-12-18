@@ -102,6 +102,16 @@ func (c *ConfigService) GetProjectAgents() ([]agentspec.Spec, error) {
 	return agentspec.List(c.ws.Root())
 }
 
+// InitProject 初始化当前已打开项目的 Agent 配置目录（.aidog/）：
+// 创建缺失的 main.yml / mcp_servers.yml / skills.yml 与 agents/ 目录，
+// 已有文件保持不变；返回本次新建的相对路径列表。
+func (c *ConfigService) InitProject() ([]string, error) {
+	if !c.ws.IsSet() {
+		return nil, errors.New("未打开项目，请先选择项目目录")
+	}
+	return config.InitProject(c.ws.Root())
+}
+
 // SaveProjectAgent 写入（覆盖）一个项目级子 Agent 配置。
 func (c *ConfigService) SaveProjectAgent(spec agentspec.Spec) error {
 	return agentspec.Save(c.ws.Root(), spec)

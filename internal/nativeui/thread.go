@@ -104,6 +104,7 @@ var slashCommands = []slashCommand{
 	{Name: "fix", Desc: "运行验证并自动修复", Kind: "insert", Text: "请运行项目验证；如果失败，用 run_fix_loop 自动修复并重测。"},
 	{Name: "review", Desc: "审查工作区未提交变更", Kind: "insert", Text: "请审查当前工作区的未提交变更，指出风险和需要修改的地方。"},
 	{Name: "agents", Desc: "自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）", Kind: "action", Action: "agents"},
+	{Name: "init", Desc: "初始化当前项目的 Agent 配置（.aidog/）", Kind: "action", Action: "init"},
 }
 
 const helpText = `可用命令：
@@ -116,6 +117,7 @@ const helpText = `可用命令：
   /fix       运行验证并自动修复
   /review    审查工作区未提交变更
   /agents    自动配置项目子 Agent（生成/修改 .aidog/agents/*.yml）
+  /init      初始化当前项目的 Agent 配置（.aidog/）
 
 输入 @ 可引用工作区文件或目录；输入 / 可执行命令。`
 
@@ -1006,6 +1008,29 @@ func (t *threadState) applyPicker(item pickerItem) {
 					}
 				})
 			}
+		}()
+	case "init":
+		if t.app.wsPath.Peek() == "" {
+			t.appendMsg(simpleMsg("error", "初始化失败：未打开项目，请先在左侧选择项目目录"))
+			return
+		}
+		t.appendMsg(simpleMsg("system", "正在初始化项目 Agent 配置（.aidog/）…"))
+		go func() {
+			created, err := t.app.deps.Config.InitProject()
+			t.app.post(func() {
+				if err != nil {
+					t.appendMsg(simpleMsg("error", "初始化失败："+err.Error()))
+					return
+				}
+				if len(created) == 0 {
+					t.appendMsg(simpleMsg("system", "项目 Agent 配置已存在，无需初始化；可在「设置 → 项目设置」中编辑。"))
+				} else {
+					t.appendMsg(simpleMsg("system", "已初始化项目 Agent 配置：\n"+strings.Join(created, "\n")+
+						"\n可在「设置 → 项目设置」中确认信任并编辑。"))
+				}
+				// .aidog 出现后按常规流程引导确认信任
+				t.app.checkTrust()
+			})
 		}()
 	}
 }
