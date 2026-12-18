@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/syntax"
 )
 
 const (
@@ -66,6 +68,7 @@ type filePreviewState struct {
 	ctx     atomic.Pointer[ui.Context]
 	query   *ui.Signal[string]
 	lines   *ui.Signal[[]string]
+	tokens  *ui.Signal[[][]syntax.Token]
 	note    *ui.Signal[string]
 	errMsg  *ui.Signal[string]
 	loading *ui.Signal[bool]
@@ -78,6 +81,7 @@ func newFilePreviewState(a *App, rel, abs string) *filePreviewState {
 		abs:     abs,
 		query:   ui.NewSignal(""),
 		lines:   ui.NewSignalFunc[[]string](nil, nil),
+		tokens:  ui.NewSignalFunc[[][]syntax.Token](nil, nil),
 		note:    ui.NewSignal(""),
 		errMsg:  ui.NewSignal(""),
 		loading: ui.NewSignal(true),
@@ -117,12 +121,60 @@ func (p *filePreviewState) load() {
 			note = fmt.Sprintf("文件超过 %d KB，仅预览前 %d KB", maxPreviewFileBytes>>10, maxPreviewFileBytes>>10)
 		}
 		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		toks := tokenizePreviewLines(lines, syntax.LanguageFor(filepath.Base(p.rel)))
 		p.post(func() {
 			p.loading.Set(false)
 			p.note.Set(note)
 			p.lines.Set(lines)
+			p.tokens.Set(toks)
 		})
 	}()
+}
+
+// tokenizePreviewLines 用语言的分词器逐行切分 token（行间状态连续传递）；
+// 语言未知或没有分词器时返回 nil。
+func tokenizePreviewLines(lines []string, lang *syntax.Language) [][]syntax.Token {
+	if lang == nil || lang.Tokenizer == nil {
+		return nil
+	}
+	toks := make([][]syntax.Token, len(lines))
+	var state uint64
+	for i, line := range lines {
+		toks[i], state = lang.Tokenizer.Tokenize(line, state, nil)
+	}
+	return toks
+}
+
+// previewLineSpans 把一行文本按语法 token 拆成带颜色的 spans（token 颜色与
+// 粗体/斜体取自 editor 的代码主题）；无主题、无 token 或空行时返回 nil。
+func previewLineSpans(line string, toks []syntax.Token, th *editor.Theme) []ui.Span {
+	if th == nil || len(toks) == 0 || line == "" {
+		return nil
+	}
+	spans := make([]ui.Span, 0, len(toks)+1)
+	start := 0
+	for _, t := range toks {
+		end := min(t.End, len(line))
+		if end > start {
+			ts := th.Tokens[t.Kind]
+			attr := s.Of(s.TextColor(th.TokenColor(t.Kind)))
+			if ts.Bold {
+				attr = s.Of(attr, s.FontWeight(s.Bold))
+			}
+			if ts.Italic {
+				attr = s.Of(attr, s.Italic(true))
+			}
+			spans = append(spans, ui.Span{Text: line[start:end], Style: attr})
+		}
+		start = max(start, end)
+	}
+	if start < len(line) {
+		spans = append(spans, ui.Span{Text: line[start:], Style: s.TextColor(th.TokenColor(syntax.TokenText))})
+	}
+	if len(spans) == 0 {
+		return nil
+	}
+	return spans
 }
 
 // OpenFilePreview 打开（或聚焦已打开的）文件预览独立窗口。
@@ -207,7 +259,28 @@ func (p *filePreviewState) contentView() {
 		summary += fmt.Sprintf("（仅显示前 %d 行）", len(shown))
 	}
 	ui.Text(summary).Style(smallMuted)
-	for _, ln := range shown {
-		ui.Text(fmt.Sprintf("%5d  %s", ln.No, ln.Text)).Selectable().Style(s.FontSize(12))
+	toks := p.tokens.Get()
+	var codeTheme *editor.Theme
+	if c := ui.Current(); c != nil && c.Theme() != nil {
+		codeTheme = editor.DefaultTheme(c.Theme())
 	}
+	ui.Column().Style(s.Gap(0), s.Width(s.Fill)).Selectable().Children(func() {
+		for _, ln := range shown {
+			var lineToks []syntax.Token
+			if ln.No-1 < len(toks) {
+				lineToks = toks[ln.No-1]
+			}
+			spans := previewLineSpans(ln.Text, lineToks, codeTheme)
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Text(fmt.Sprintf("%5d", ln.No)).Style(
+					s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
+				)
+				if len(spans) > 0 {
+					ui.Spans(spans).Style(s.FontSize(12), s.Grow(1))
+				} else {
+					ui.Text(ln.Text).Style(s.FontSize(12), s.Grow(1))
+				}
+			})
+		}
+	})
 }
