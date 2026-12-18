@@ -131,7 +131,7 @@ func (a *App) terminalPage() {
 	t := a.terminal
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(560)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
-			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
+			appButton("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 			ui.Text("终端").Style(s.FontSize(15), s.FontWeight(s.Bold))
 			ui.Text(func() string {
 				if title := t.title.Get(); title != "" {
@@ -140,8 +140,8 @@ func (a *App) terminalPage() {
 				return t.dir
 			}).Style(smallMuted)
 			ui.Spacer()
-			ui.Button("重启终端").OnClick(t.restart)
-			ui.Button("← 返回对话").OnClick(func() {
+			appButton("重启终端").OnClick(t.restart)
+			appButton("← 返回对话").OnClick(func() {
 				a.page.Set("chat")
 			})
 		})

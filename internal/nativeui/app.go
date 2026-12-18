@@ -752,7 +752,7 @@ func (a *App) sidebarView() {
 			ui.Text(appTitle).Style(s.FontWeight(s.Bold), s.FontSize(16))
 			ui.Text("多 Agent 编码助手").Style(smallMuted)
 		})
-		ui.Button("＋ 新建会话").Style(s.Width(s.Fill)).Tooltip("快捷键 Ctrl+N").OnClick(a.newThread)
+		appButton("＋ 新建会话").Style(s.Width(s.Fill)).Tooltip("快捷键 Ctrl+N").OnClick(a.newThread)
 		search := ui.TextInput(a.searchQuery)
 		search.Placeholder("搜索会话")
 		search.Label("搜索会话")
@@ -763,9 +763,9 @@ func (a *App) sidebarView() {
 				ui.Select(a.filter, []string{"全部", "运行中"}).Style(s.Grow(1)).Label("筛选会话")
 			})
 			ui.Show(func() bool { return a.sideView.Get() == 3 }, func() {
-				ui.Button("刷新").Style(s.Grow(1)).Tooltip("刷新文件列表").OnClick(func() { a.files.reload() })
+				appButton("刷新").Style(s.Grow(1)).Tooltip("刷新文件列表").OnClick(func() { a.files.reload() })
 			})
-			ui.Button("＋").Tooltip("添加项目目录").OnClick(a.browseWorkspace)
+			appButton("＋").Tooltip("添加项目目录").OnClick(a.browseWorkspace)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
@@ -781,10 +781,10 @@ func (a *App) sidebarView() {
 		})
 		ui.Box().Style(divider)
 		ui.Row().Style(rowGap8).Children(func() {
-			ui.Button("观测台").Style(s.Grow(1)).Tooltip("打开 Agent 协作观测台").OnClick(func() {
+			appButton("观测台").Style(s.Grow(1)).Tooltip("打开 Agent 协作观测台").OnClick(func() {
 				go func() { _ = a.deps.Observability.OpenWindow() }()
 			})
-			ui.Button("设置").Style(s.Grow(1)).OnClick(a.openSettings)
+			appButton("设置").Style(s.Grow(1)).OnClick(a.openSettings)
 		})
 		ui.Text("v0.2").Style(smallMuted)
 	})
@@ -921,7 +921,7 @@ func (a *App) threadItem(t agent.SessionInfo, active bool, showProject bool, ws 
 			}
 			ui.Text(meta).Style(smallMuted)
 		})
-		ui.Button("×").Style(s.Padding(2, 6), s.MinWidth(24), s.Height(24)).Tooltip("删除会话").OnClick(func() {
+		appButton("×").Style(s.Padding(2, 6), s.MinWidth(24), s.Height(24)).Tooltip("删除会话").OnClick(func() {
 			a.deleteID = t.ID
 			a.deleteOpen.Set(true)
 		})
@@ -935,7 +935,7 @@ func (a *App) dialogs() {
 		ui.Text("删除会话？").Style(s.FontSize(16), s.FontWeight(s.Bold))
 		ui.Text(deleteDescription(a)).Style(mutedText)
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").OnClick(func() { a.deleteOpen.Set(false) })
+			appButton("取消").OnClick(func() { a.deleteOpen.Set(false) })
 			ui.PrimaryButton("删除").OnClick(func() {
 				id := a.deleteID
 				a.deleteOpen.Set(false)
@@ -949,7 +949,7 @@ func (a *App) dialogs() {
 		ui.Text("放弃未保存的设置？").Style(s.FontSize(16), s.FontWeight(s.Bold))
 		ui.Text("设置页还有未保存的修改，返回对话后这些修改会丢失。").Style(mutedText)
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").OnClick(func() { a.leaveOpen.Set(false) })
+			appButton("取消").OnClick(func() { a.leaveOpen.Set(false) })
 			ui.PrimaryButton("放弃并返回").OnClick(func() {
 				a.leaveOpen.Set(false)
 				a.settingsDirty.Set(false)
@@ -985,7 +985,7 @@ func (a *App) dialogs() {
 				ui.Text("操作失败："+msg).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 			}
 			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
-				ui.Button("暂不信任").Disabled(a.trustBusy).OnClick(a.dismissTrust)
+				appButton("暂不信任").Disabled(a.trustBusy).OnClick(a.dismissTrust)
 				if blocked {
 					ui.Show(a.trustConfirm, func() {
 						ui.PrimaryButton("确认解除拉黑并信任").Disabled(a.trustBusy).OnClick(a.unblockTrustProject)

@@ -663,7 +663,7 @@ func (o *observabilityState) view() {
 				ui.Column().Style(s.Width(430), s.NoShrink(true), s.Height(s.Fill), obsColCard).Children(func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text("事件流").Style(s.FontWeight(s.Bold), s.Grow(1))
-						ui.Button(func() string {
+						appButton(func() string {
 							if o.eventAutoScroll.Get() {
 								return "⏸"
 							}
@@ -729,7 +729,7 @@ func (o *observabilityState) summaryView() {
 				}
 				return "同步于 " + formatClock(ts)
 			}).Style(smallMuted)
-			ui.Button("刷新").Tooltip("重新同步快照").OnClick(o.refresh)
+			appButton("刷新").Tooltip("重新同步快照").OnClick(o.refresh)
 		})
 	})
 }
@@ -883,7 +883,7 @@ func (o *observabilityState) tracesView() {
 		ui.Column().Style(s.Width(320), s.NoShrink(true), s.Height(s.Fill), obsColCard).Children(func() {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 				ui.Text("追踪").Style(s.FontWeight(s.Bold), s.Grow(1))
-				ui.Button("刷新").Tooltip("刷新追踪").OnClick(o.loadTraces)
+				appButton("刷新").Tooltip("刷新追踪").OnClick(o.loadTraces)
 			})
 			ui.Box().Style(divider)
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {

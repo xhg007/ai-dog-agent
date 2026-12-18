@@ -1108,7 +1108,7 @@ func (a *App) threadPage() {
 			// 用户向上翻阅时显示「回到底部」按钮。
 			ui.Show(func() bool { return !t.atBottom.Get() && len(t.msgs.Get()) > 0 }, func() {
 				ui.Row().Style(s.Direction(s.Horizontal), s.Justify(s.End), s.Padding(2, 16)).Children(func() {
-					ui.Button("↓ 回到底部").OnClick(func() { t.scrollEnd() })
+					appButton("↓ 回到底部").OnClick(func() { t.scrollEnd() })
 				})
 			})
 			ui.Show(t.awaiting, func() { t.thinkingRow() })
@@ -1142,8 +1142,8 @@ func (a *App) threadPage() {
 func (t *threadState) headerView() {
 	a := t.app
 	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Padding(10, 16)).Children(func() {
-		ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
-		ui.Button("终端").Tooltip("打开集成终端").OnClick(a.openTerminal)
+		appButton("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
+		appButton("终端").Tooltip("打开集成终端").OnClick(a.openTerminal)
 		ui.Text(func() string {
 			id := a.activeID.Get()
 			for _, th := range a.threads.Get() {
@@ -1170,8 +1170,8 @@ func (t *threadState) headerView() {
 		})
 		ui.Spacer()
 		t.contextMeter()
-		ui.Button("审查").Tooltip("显示/隐藏审查面板").OnClick(a.toggleReview)
-		ui.Button("设置").OnClick(a.openSettings)
+		appButton("审查").Tooltip("显示/隐藏审查面板").OnClick(a.toggleReview)
+		appButton("设置").OnClick(a.openSettings)
 	})
 }
 
@@ -1522,10 +1522,10 @@ func (t *threadState) approvalCard(p pendingApproval, top bool) {
 			} else {
 				ui.Spacer()
 			}
-			ui.Button("拒绝").Disabled(busy).OnClick(func() {
+			appButton("拒绝").Disabled(busy).OnClick(func() {
 				t.decideApproval(p.ID, false, false, busy, errMsg)
 			})
-			ui.Button("批准并记住").Disabled(busy).OnClick(func() {
+			appButton("批准并记住").Disabled(busy).OnClick(func() {
 				t.decideApproval(p.ID, true, true, busy, errMsg)
 			})
 			ui.PrimaryButton("批准").Disabled(busy).OnClick(func() {

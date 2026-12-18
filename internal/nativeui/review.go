@@ -294,7 +294,7 @@ func (r *reviewState) fileChangesView() {
 				if st.Removed > 0 {
 					ui.Text(fmt.Sprintf("−%d", st.Removed)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
 				}
-				ui.Button("回滚").Tooltip("回滚到写前备份（仅对本会话中被修改过的文件有效）").OnClick(func() {
+				appButton("回滚").Tooltip("回滚到写前备份（仅对本会话中被修改过的文件有效）").OnClick(func() {
 					r.rollbackPath = c.Path
 					r.rollbackOpen.Set(true)
 				})
@@ -318,7 +318,7 @@ func (a *App) reviewPanel() {
 	).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text("审查").Style(s.FontWeight(s.Bold), s.Grow(1))
-			ui.Button("复制").Tooltip("复制 diff").Disabled(func() bool {
+			appButton("复制").Tooltip("复制 diff").Disabled(func() bool {
 				return r.activeDiff() == "" || r.loading.Get()
 			}).OnClick(func() {
 				if c := ui.Current(); c != nil {
@@ -326,10 +326,10 @@ func (a *App) reviewPanel() {
 					c.Toast("已复制 diff")
 				}
 			})
-			ui.Button("导出").Tooltip("导出 diff 文件").Disabled(func() bool {
+			appButton("导出").Tooltip("导出 diff 文件").Disabled(func() bool {
 				return r.activeDiff() == "" || r.loading.Get()
 			}).OnClick(r.exportDiff)
-			ui.Button("刷新").OnClick(r.refresh)
+			appButton("刷新").OnClick(r.refresh)
 		})
 		ui.Segmented(r.tab, "Diff", "任务", "文件").Label("审查视图")
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -418,7 +418,7 @@ func (r *reviewState) dialogs() {
 			return fmt.Sprintf("将 %s 回滚到本次会话的写前备份。该文件必须在本会话中被 Agent 修改过，否则会失败。", r.rollbackPath)
 		}).Style(mutedText)
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").OnClick(func() { r.rollbackOpen.Set(false) })
+			appButton("取消").OnClick(func() { r.rollbackOpen.Set(false) })
 			ui.PrimaryButton("回滚").OnClick(func() {
 				r.rollbackOpen.Set(false)
 				path := r.rollbackPath

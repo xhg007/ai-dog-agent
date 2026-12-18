@@ -112,7 +112,7 @@ func (t *threadState) questionCard(q pendingQuestion) {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text("选择选项后点提交，或直接输入回答").
 				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-			ui.Button("跳过").Disabled(busy).OnClick(func() { answer(nil, "") })
+			appButton("跳过").Disabled(busy).OnClick(func() { answer(nil, "") })
 			ui.PrimaryButton("提交").Disabled(busy).OnClick(submit)
 			ui.Show(busy, func() {
 				ui.Text("提交中…").Style(smallMuted)

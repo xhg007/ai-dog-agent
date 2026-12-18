@@ -116,13 +116,13 @@ func (s *tasksState) taskItem(task store.Task, expanded bool) {
 			ui.Text(taskTimeLabel(task.CreatedAt)).Style(smallMuted)
 		})
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(6)).Children(func() {
-			ui.Button("事件").OnClick(func() { s.toggleEvents(task) })
+			appButton("事件").OnClick(func() { s.toggleEvents(task) })
 			if isRecoverable(task.Status) {
-				ui.Button("恢复").Disabled(func() bool { return s.busyID.Get() == task.ID }).OnClick(func() {
+				appButton("恢复").Disabled(func() bool { return s.busyID.Get() == task.ID }).OnClick(func() {
 					s.recoverTask = task
 					s.recoverOpen.Set(true)
 				})
-				ui.Button("优化").Disabled(func() bool { return s.smithBusy.Get() == task.ID }).OnClick(func() {
+				appButton("优化").Disabled(func() bool { return s.smithBusy.Get() == task.ID }).OnClick(func() {
 					s.optimize(task)
 				})
 			}
@@ -209,7 +209,7 @@ func (s *tasksState) dialogs() {
 			return fmt.Sprintf("将从「%s」的最后一个工具检查点续跑。为保证上下文一致，该会话的消息历史会回滚到断点之前，断点之后的对话记录不会保留。", taskTitleOrID(s.recoverTask))
 		}).Style(mutedText)
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Justify(sty.End)).Children(func() {
-			ui.Button("取消").OnClick(func() { s.recoverOpen.Set(false) })
+			appButton("取消").OnClick(func() { s.recoverOpen.Set(false) })
 			ui.PrimaryButton("恢复").OnClick(func() {
 				s.recoverOpen.Set(false)
 				task := s.recoverTask

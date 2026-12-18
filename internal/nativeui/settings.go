@@ -215,13 +215,13 @@ func (a *App) settingsPage() {
 	s := a.st
 	ui.Column().Style(fillCol, sty.MinWidth(560), sty.Padding(16), sty.Gap(10)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-			ui.Button("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
+			appButton("☰").Tooltip("显示/隐藏侧栏").OnClick(a.toggleSidebar)
 			ui.Text("设置").Style(sty.FontSize(20), sty.FontWeight(sty.Bold))
 			ui.Show(a.settingsDirty, func() {
 				ui.Text("未保存").Style(sty.FontSize(12), sty.TextColor(sty.Palette.Warning))
 			})
 			ui.Spacer()
-			ui.Button("← 返回对话").OnClick(a.requestCloseSettings)
+			appButton("← 返回对话").OnClick(a.requestCloseSettings)
 		})
 		ui.Segmented(s.tab, "模型", "Skills", "MCP", "项目设置", "安全", "可观测性", "用量", "外观", "帮助").Label("设置分区")
 		// 切换分区或重新打开设置页时重建滚动视图，回到顶部。
@@ -289,8 +289,8 @@ func (s *settingsState) modelsTab() {
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 			ui.Text("模型配置（OpenAI 兼容）").Style(sty.FontSize(16), sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("添加预设").OnClick(s.openPresetDialog)
-			ui.Button("＋ 添加供应商").OnClick(func() {
+			appButton("添加预设").OnClick(s.openPresetDialog)
+			appButton("＋ 添加供应商").OnClick(func() {
 				s.cfg.Providers = append(s.cfg.Providers, config.ProviderConfig{ID: uuid.NewString(), Name: "新供应商"})
 				s.markDirty()
 				s.bump()
@@ -337,15 +337,15 @@ func (s *settingsState) providerSection(pi int) {
 				name = "未命名供应商"
 			}
 			ui.Text(name).Style(sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("检测模型").OnClick(func() { s.openDetectDialog(pi) })
-			ui.Button("＋ 添加模型").OnClick(func() {
+			appButton("检测模型").OnClick(func() { s.openDetectDialog(pi) })
+			appButton("＋ 添加模型").OnClick(func() {
 				s.cfg.Models = append(s.cfg.Models, config.ModelConfig{
 					ID: uuid.NewString(), ProviderID: s.cfg.Providers[pi].ID, Name: "新模型",
 				})
 				s.markDirty()
 				s.bump()
 			})
-			ui.Button("删除").Tooltip("删除供应商（连同其下模型）").OnClick(func() {
+			appButton("删除").Tooltip("删除供应商（连同其下模型）").OnClick(func() {
 				pid := s.cfg.Providers[pi].ID
 				remaining := make([]config.ModelConfig, 0, len(s.cfg.Models))
 				for _, m := range s.cfg.Models {
@@ -409,9 +409,9 @@ func (s *settingsState) modelCard(mi int, inProvider bool) {
 			if active {
 				ui.Text("当前使用").Style(sty.FontSize(11), sty.TextColor(sty.Palette.Success))
 			} else {
-				ui.Button("设为当前").OnClick(func() { s.activateModel(m.ID) })
+				appButton("设为当前").OnClick(func() { s.activateModel(m.ID) })
 			}
-			ui.Button("删除").Tooltip("删除模型").OnClick(func() {
+			appButton("删除").Tooltip("删除模型").OnClick(func() {
 				ms := make([]config.ModelConfig, 0, len(s.cfg.Models))
 				for i, x := range s.cfg.Models {
 					if i != mi {
@@ -577,12 +577,12 @@ func (s *settingsState) detectDialog() {
 			}
 			if !d.loading && len(d.models) > 0 {
 				ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-					ui.Button("全选").OnClick(func() {
+					appButton("全选").OnClick(func() {
 						for _, sel := range d.selected {
 							sel.Set(true)
 						}
 					})
-					ui.Button("全不选").OnClick(func() {
+					appButton("全不选").OnClick(func() {
 						for _, sel := range d.selected {
 							sel.Set(false)
 						}
@@ -602,7 +602,7 @@ func (s *settingsState) detectDialog() {
 				})
 			}
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Justify(sty.End)).Children(func() {
-				ui.Button("取消").OnClick(func() {
+				appButton("取消").OnClick(func() {
 					s.detectOpen.Set(false)
 					s.detect = nil
 				})
@@ -707,7 +707,7 @@ func (s *settingsState) presetDialog() {
 				ui.Text("文档：" + p.DocsURL).Style(smallMuted)
 			}
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Justify(sty.End)).Children(func() {
-				ui.Button("取消").OnClick(func() { s.presetOpen.Set(false) })
+				appButton("取消").OnClick(func() { s.presetOpen.Set(false) })
 				ui.PrimaryButton("添加选中模型").Disabled(func() bool {
 					return selectedCount(s.presetSel) == 0
 				}).OnClick(s.confirmPreset)
@@ -730,7 +730,7 @@ func (s *settingsState) skillsTab() {
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 			ui.Text("Skills（可复用指令包）").Style(sty.FontSize(16), sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("＋ 添加 Skill").OnClick(func() {
+			appButton("＋ 添加 Skill").OnClick(func() {
 				s.cfg.Skills = append(s.cfg.Skills, newSkillConfig())
 				s.markDirty()
 				s.bump()
@@ -759,7 +759,7 @@ func (s *settingsState) skillsEditor(skills *[]config.SkillConfig) {
 					if readOnly {
 						ui.Text("目录来源 · 只读").Style(smallMuted)
 					} else {
-						ui.Button("删除").Tooltip("删除 Skill").OnClick(func() {
+						appButton("删除").Tooltip("删除 Skill").OnClick(func() {
 							next := make([]config.SkillConfig, 0, len(*skills))
 							for j, x := range *skills {
 								if j != i {
@@ -831,7 +831,7 @@ func (s *settingsState) mcpTab() {
 	ui.Column().Style(sty.Gap(8)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 			ui.Text("MCP Server（外部工具）").Style(sty.FontSize(16), sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("＋ 添加 MCP Server").OnClick(func() {
+			appButton("＋ 添加 MCP Server").OnClick(func() {
 				s.cfg.MCPServers = append(s.cfg.MCPServers, newMCPServerConfig())
 				s.markDirty()
 				s.bump()
@@ -871,7 +871,7 @@ func (s *settingsState) mcpCard(mcps *[]config.MCPServerConfig, i int, m config.
 			} else {
 				ui.Text("未启用").Style(smallMuted)
 			}
-			ui.Button("删除").Tooltip("删除 MCP Server").OnClick(func() {
+			appButton("删除").Tooltip("删除 MCP Server").OnClick(func() {
 				next := make([]config.MCPServerConfig, 0, len(*mcps))
 				for j, x := range *mcps {
 					if j != i {
@@ -923,7 +923,7 @@ func (s *settingsState) mcpCard(mcps *[]config.MCPServerConfig, i int, m config.
 		})
 		loadSig, resSig := s.mcpTestSignals(m.ID)
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-			ui.Button("测试连接").Disabled(loadSig).OnClick(func() {
+			appButton("测试连接").Disabled(loadSig).OnClick(func() {
 				sc := (*mcps)[i]
 				s.testMCP(sc, loadSig, resSig)
 			})
@@ -968,7 +968,7 @@ func (s *settingsState) projectTab() {
 		ui.Column().Style(cardStyle, sty.Padding(12), sty.Gap(6)).Children(func() {
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text("项目专属 Skills").Style(sty.FontWeight(sty.Bold), sty.Grow(1))
-				ui.Button("＋ 添加 Skill").OnClick(func() {
+				appButton("＋ 添加 Skill").OnClick(func() {
 					s.project.Skills = append(s.project.Skills, newSkillConfig())
 					s.markDirty()
 					s.bump()
@@ -980,7 +980,7 @@ func (s *settingsState) projectTab() {
 		ui.Column().Style(cardStyle, sty.Padding(12), sty.Gap(6)).Children(func() {
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text("项目专属 MCP Server").Style(sty.FontWeight(sty.Bold), sty.Grow(1))
-				ui.Button("＋ 添加 MCP Server").OnClick(func() {
+				appButton("＋ 添加 MCP Server").OnClick(func() {
 					s.project.MCPServers = append(s.project.MCPServers, newMCPServerConfig())
 					s.markDirty()
 					s.bump()
@@ -1007,11 +1007,11 @@ func (s *settingsState) projectTrustSection() {
 			if st != nil {
 				switch st.Status {
 				case config.ProjectUntrusted:
-					ui.Button("信任项目配置").OnClick(func() { s.updateTrust("trust") })
+					appButton("信任项目配置").OnClick(func() { s.updateTrust("trust") })
 				case config.ProjectTrusted:
-					ui.Button("取消信任").OnClick(func() { s.updateTrust("untrust") })
+					appButton("取消信任").OnClick(func() { s.updateTrust("untrust") })
 				case config.ProjectBlocked:
-					ui.Button("解除拉黑").OnClick(func() { s.updateTrust("unblock") })
+					appButton("解除拉黑").OnClick(func() { s.updateTrust("unblock") })
 				}
 			}
 		})
@@ -1075,12 +1075,12 @@ func (s *settingsState) projectAgentsSection() {
 	ui.Column().Style(cardStyle, sty.Padding(12), sty.Gap(8)).Children(func() {
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 			ui.Text("项目 Agent（work agent）").Style(sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("＋ 添加 Agent").Disabled(s.agentDir == "").OnClick(func() {
+			appButton("＋ 添加 Agent").Disabled(s.agentDir == "").OnClick(func() {
 				s.agents = append(s.agents, agentspec.Spec{Name: "新 Agent"})
 				s.markDirty()
 				s.bump()
 			})
-			ui.Button("优化 Agent").Disabled(func() bool {
+			appButton("优化 Agent").Disabled(func() bool {
 				return s.agentDir == "" || s.app.activeID.Peek() == "" || s.smithBusy.Get()
 			}).Tooltip("运行 agent-smith 优化项目 Agent").OnClick(s.optimizeAgents)
 		})
@@ -1196,10 +1196,10 @@ func (s *settingsState) agentCard(i int) {
 				title = "未命名 Agent"
 			}
 			ui.Text(title).Style(sty.FontWeight(sty.Bold), sty.Grow(1))
-			ui.Button("撤销优化").Disabled(ag.Name == "").Tooltip("撤销上次优化").OnClick(func() {
+			appButton("撤销优化").Disabled(ag.Name == "").Tooltip("撤销上次优化").OnClick(func() {
 				s.restoreAgentByName(ag.Name)
 			})
-			ui.Button("删除").Tooltip("删除 Agent").OnClick(func() {
+			appButton("删除").Tooltip("删除 Agent").OnClick(func() {
 				s.removeAgentAt(i, ag.Name)
 			})
 		})
@@ -1417,7 +1417,7 @@ func (s *settingsState) securityTab() {
 			w := s.cfg.ShellWhitelist[i]
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text(w).Style(sty.FontSize(12), sty.Grow(1))
-				ui.Button("删除").Tooltip("删除白名单项").OnClick(func() {
+				appButton("删除").Tooltip("删除白名单项").OnClick(func() {
 					next := make([]string, 0, len(s.cfg.ShellWhitelist))
 					for j, x := range s.cfg.ShellWhitelist {
 						if j != i {
@@ -1435,7 +1435,7 @@ func (s *settingsState) securityTab() {
 			in.Placeholder("程序名，如 node")
 			in.Style(sty.Width(220))
 			in.OnSubmit(s.addWhitelistEntry)
-			ui.Button("添加").OnClick(s.addWhitelistEntry)
+			appButton("添加").OnClick(s.addWhitelistEntry)
 		})
 	})
 }
