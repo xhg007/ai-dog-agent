@@ -204,7 +204,12 @@ func runSearchCommand(ctx context.Context, root, prog string, args []string, max
 			}
 		}
 	}
-	if reached {
+	// 读够条数时 break 也会走到这里，此时 Err 为 nil（无错误）；扫描出错
+	// （如单行超过缓冲区上限）则取到具体错误。
+	scanErr := scanner.Err()
+	// 读够条数或扫描出错时都要提前终止子进程：剩余的 stdout 不再读取，
+	// 不终止的话 Wait 会阻塞在写管道上。
+	if reached || scanErr != nil {
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
@@ -216,6 +221,9 @@ func runSearchCommand(ctx context.Context, root, prog string, args []string, max
 			return nil, fmt.Errorf("检索已中断: %w", ctx.Err())
 		}
 		return nil, fmt.Errorf("检索超时（>%v），已终止", searchTimeout)
+	}
+	if scanErr != nil {
+		return nil, fmt.Errorf("%s 输出读取失败: %w", prog, scanErr)
 	}
 	if waitErr != nil {
 		var exitErr *exec.ExitError
@@ -380,7 +388,9 @@ func globToRegexp(glob string) (*regexp.Regexp, error) {
 			if strings.HasPrefix(inner, "!") {
 				inner = "^" + inner[1:]
 			}
-			sb.WriteString("[" + inner + "]")
+			sb.WriteString("[")
+			sb.WriteString(inner)
+			sb.WriteString("]")
 			i += end
 		default:
 			sb.WriteString(regexp.QuoteMeta(string(glob[i])))
