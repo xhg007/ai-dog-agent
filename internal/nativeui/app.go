@@ -420,9 +420,7 @@ func (a *App) newThread() {
 	a.page.Set("chat")
 	a.refreshThreads()
 	a.th.load(id)
-	if a.reviewOpen.Peek() {
-		a.rv.refresh()
-	}
+	a.refreshReview()
 }
 
 // selectThread 切换活动会话；旧会话绑定的项目与当前不同时同步切换工作区。
@@ -445,9 +443,7 @@ func (a *App) selectThread(id string) {
 	a.activeID.Set(id)
 	a.page.Set("chat")
 	a.th.load(id)
-	if a.reviewOpen.Peek() {
-		a.rv.refresh()
-	}
+	a.refreshReview()
 }
 
 // deleteThread 删除会话；若删除的是当前会话则切到剩余首个（或新建）。
@@ -475,9 +471,7 @@ func (a *App) browseWorkspace() {
 			a.refreshWorkspaces()
 			a.checkTrust()
 			a.terminal.resetForWorkspace()
-			if a.reviewOpen.Peek() {
-				a.rv.refresh()
-			}
+			a.refreshReview()
 		})
 	}()
 }
@@ -577,6 +571,13 @@ func (a *App) toggleReview() {
 	a.reviewOpen.Set(open)
 	a.scheduleSavePrefs()
 	if open {
+		a.rv.refresh()
+	}
+}
+
+// refreshReview 在右侧审查面板或侧栏「文件」页可见时刷新工作区 diff 与变更列表。
+func (a *App) refreshReview() {
+	if a.reviewOpen.Peek() || a.sideView.Peek() == 3 {
 		a.rv.refresh()
 	}
 }

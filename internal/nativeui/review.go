@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ai-dog-agent/internal/eventbus"
-	"ai-dog-agent/internal/store"
 )
 
 type fileChange struct {
@@ -22,16 +21,13 @@ type fileChange struct {
 	Path   string
 }
 
-// reviewState 右侧审查面板的状态：工作区 diff / 最近任务 diff / 文件列表。
+// reviewState 审查相关状态：工作区 diff / status（右侧审查面板 + 侧栏「文件」页变更区）。
 type reviewState struct {
-	app      *App
-	tab      *ui.Signal[int] // 0 diff 1 任务 2 文件
-	diff     *ui.Signal[string]
-	status   *ui.Signal[string]
-	loading  *ui.Signal[bool]
-	errMsg   *ui.Signal[string]
-	taskInfo *ui.Signal[*store.TaskDiff]
-	taskDiff *ui.Signal[string]
+	app     *App
+	diff    *ui.Signal[string]
+	status  *ui.Signal[string]
+	loading *ui.Signal[bool]
+	errMsg  *ui.Signal[string]
 
 	rollbackOpen *ui.Signal[bool]
 	rollbackPath string
@@ -40,34 +36,21 @@ type reviewState struct {
 func newReviewState(a *App) *reviewState {
 	return &reviewState{
 		app:          a,
-		tab:          ui.NewSignal(0),
 		diff:         ui.NewSignal(""),
 		status:       ui.NewSignal(""),
 		loading:      ui.NewSignal(false),
 		errMsg:       ui.NewSignal(""),
-		taskInfo:     ui.NewSignal[*store.TaskDiff](nil),
-		taskDiff:     ui.NewSignal(""),
 		rollbackOpen: ui.NewSignal(false),
 	}
 }
 
-func (r *reviewState) activeDiff() string {
-	if r.tab.Get() == 1 {
-		return r.taskDiff.Get()
-	}
-	return r.diff.Get()
-}
-
-// refresh 拉取工作区 diff/status 与当前会话最近任务的 diff（子进程与查询放到后台）。
+// refresh 拉取工作区 diff/status（子进程放到后台）。
 func (r *reviewState) refresh() {
 	ws := r.app.wsPath.Peek()
-	sessionID := r.app.activeID.Peek()
 	if ws == "" {
 		r.diff.Set("")
 		r.status.Set("")
 		r.errMsg.Set("未设置工作区")
-		r.taskInfo.Set(nil)
-		r.taskDiff.Set("")
 		r.loading.Set(false)
 		return
 	}
@@ -76,15 +59,6 @@ func (r *reviewState) refresh() {
 	go func() {
 		diff, derr := r.app.deps.Workspace.GitDiff()
 		status, serr := r.app.deps.Workspace.GitStatus()
-		var tinfo *store.TaskDiff
-		var tdiff string
-		if sessionID != "" {
-			if t, err := r.app.deps.Tasks.LatestTaskDiff(sessionID); err == nil && t.TaskID != "" {
-				tt := t
-				tinfo = &tt
-				tdiff = t.Diff
-			}
-		}
 		r.app.post(func() {
 			r.loading.Set(false)
 			if derr != nil {
@@ -95,15 +69,13 @@ func (r *reviewState) refresh() {
 				r.diff.Set(diff)
 				r.status.Set(status)
 			}
-			r.taskInfo.Set(tinfo)
-			r.taskDiff.Set(tdiff)
 		})
 	}()
 }
 
-// applyEvent 在对话完成或写操作后（防抖 300ms）刷新审查面板。
+// applyEvent 在对话完成或写操作后（防抖 300ms）刷新审查面板与文件变更列表。
 func (r *reviewState) applyEvent(ev eventbus.Event) {
-	if !r.app.reviewOpen.Peek() {
+	if !r.app.reviewOpen.Peek() && r.app.sideView.Peek() != 3 {
 		return
 	}
 	schedule := false
@@ -122,11 +94,7 @@ func (r *reviewState) applyEvent(ev eventbus.Event) {
 		return
 	}
 	time.AfterFunc(300*time.Millisecond, func() {
-		r.app.post(func() {
-			if r.app.reviewOpen.Peek() {
-				r.refresh()
-			}
-		})
+		r.app.post(r.app.refreshReview)
 	})
 }
 
@@ -252,7 +220,20 @@ func groupFileChanges(files []fileChange) []fileChangeGroup {
 	return out
 }
 
-// fileChangesView 渲染审查面板「文件」页：汇总行 + 按目录分组 + A/M/D + 增删行数。
+// changesView 渲染侧栏「文件」页顶部的工作区变更区（含加载与错误状态）。
+func (r *reviewState) changesView() {
+	if r.loading.Get() {
+		ui.Text("加载变更中…").Style(smallMuted)
+		return
+	}
+	if e := r.errMsg.Get(); e != "" {
+		ui.Text(e).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		return
+	}
+	r.fileChangesView()
+}
+
+// fileChangesView 渲染侧栏「文件」页的变更区：汇总行 + 按目录分组 + A/M/D + 增删行数。
 func (r *reviewState) fileChangesView() {
 	files := parseGitStatus(r.status.Get())
 	if len(files) == 0 {
@@ -303,7 +284,7 @@ func (r *reviewState) fileChangesView() {
 	}
 }
 
-// reviewPanel 右侧审查面板。
+// reviewPanel 右侧审查面板：工作区相对 HEAD 的未提交 diff。
 func (a *App) reviewPanel() {
 	r := a.rv
 	ui.Column().Style(
@@ -319,22 +300,20 @@ func (a *App) reviewPanel() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text("审查").Style(s.FontWeight(s.Bold), s.Grow(1))
 			appButton("复制").Tooltip("复制 diff").Disabled(func() bool {
-				return r.activeDiff() == "" || r.loading.Get()
+				return r.diff.Get() == "" || r.loading.Get()
 			}).OnClick(func() {
 				if c := ui.Current(); c != nil {
-					c.WriteClipboard(r.activeDiff())
+					c.WriteClipboard(r.diff.Peek())
 					c.Toast("已复制 diff")
 				}
 			})
 			appButton("导出").Tooltip("导出 diff 文件").Disabled(func() bool {
-				return r.activeDiff() == "" || r.loading.Get()
+				return r.diff.Get() == "" || r.loading.Get()
 			}).OnClick(r.exportDiff)
 			appButton("刷新").OnClick(r.refresh)
 		})
-		ui.Segmented(r.tab, "Diff", "任务", "文件").Label("审查视图")
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() {
-				tab := r.tab.Get()
 				if a.wsPath.Get() == "" {
 					ui.Text("未设置工作区").Style(smallMuted)
 					return
@@ -347,51 +326,25 @@ func (a *App) reviewPanel() {
 					ui.Text(e).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 					return
 				}
-				switch tab {
-				case 0:
-					d := r.diff.Get()
-					if d == "" {
-						ui.Text("无未提交变更").Style(smallMuted)
-						return
-					}
-					ui.Text("工作区相对 HEAD 的全部未提交变更").Style(smallMuted)
-					diffView(d)
-				case 1:
-					ti := r.taskInfo.Get()
-					if ti == nil {
-						if a.activeID.Get() == "" {
-							ui.Text("未选择会话").Style(smallMuted)
-						} else {
-							ui.Text("当前会话还没有已完成的任务").Style(smallMuted)
-						}
-						return
-					}
-					td := r.taskDiff.Get()
-					if td == "" {
-						ui.Text("该任务没有文件变更").Style(smallMuted)
-						return
-					}
-					ui.Text("最近一次已完成任务相对其开始基线的累计变更").Style(smallMuted)
-					diffView(td)
-				case 2:
-					r.fileChangesView()
+				d := r.diff.Get()
+				if d == "" {
+					ui.Text("无未提交变更").Style(smallMuted)
+					return
 				}
+				ui.Text("工作区相对 HEAD 的全部未提交变更").Style(smallMuted)
+				diffView(d)
 			})
 		})
 	})
 }
 
-// exportDiff 通过系统保存对话框把当前 diff 写入 .diff 文件。
+// exportDiff 通过系统保存对话框把当前工作区 diff 写入 .diff 文件。
 func (r *reviewState) exportDiff() {
-	diff := r.activeDiff()
+	diff := r.diff.Peek()
 	if diff == "" {
 		return
 	}
-	kind := "workspace"
-	if r.tab.Peek() == 1 {
-		kind = "task"
-	}
-	name := fmt.Sprintf("ai-dog-agent-%s-%s.diff", kind, time.Now().Format("20060102-150405"))
+	name := fmt.Sprintf("ai-dog-agent-workspace-%s.diff", time.Now().Format("20060102-150405"))
 	go func() {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      mygo.FocusedWindow(),

@@ -18,6 +18,8 @@ type tasksState struct {
 	tasks      *ui.Signal[[]store.Task]
 	openTaskID *ui.Signal[string]
 	openEvents *ui.Signal[[]store.TaskEvent]
+	openDiffID *ui.Signal[string]
+	openDiff   *ui.Signal[string]
 	msg        *ui.Signal[string]
 	busyID     *ui.Signal[string]
 	smithBusy  *ui.Signal[string]
@@ -33,6 +35,8 @@ func newTasksState(a *App) *tasksState {
 		tasks:       ui.NewSignalFunc[[]store.Task](nil, nil),
 		openTaskID:  ui.NewSignal(""),
 		openEvents:  ui.NewSignalFunc[[]store.TaskEvent](nil, nil),
+		openDiffID:  ui.NewSignal(""),
+		openDiff:    ui.NewSignal(""),
 		msg:         ui.NewSignal(""),
 		busyID:      ui.NewSignal(""),
 		smithBusy:   ui.NewSignal(""),
@@ -117,6 +121,7 @@ func (s *tasksState) taskItem(task store.Task, expanded bool) {
 		})
 		ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(6)).Children(func() {
 			appButton("事件").OnClick(func() { s.toggleEvents(task) })
+			appButton("变更").Tooltip("查看该任务的累计 diff").OnClick(func() { s.toggleDiff(task) })
 			if isRecoverable(task.Status) {
 				appButton("恢复").Disabled(func() bool { return s.busyID.Get() == task.ID }).OnClick(func() {
 					s.recoverTask = task
@@ -142,7 +147,41 @@ func (s *tasksState) taskItem(task store.Task, expanded bool) {
 				ui.Text(sb.String()).Selectable().Style(sty.FontSize(11), sty.TextColor(sty.Palette.TextMuted))
 			})
 		}
+		if s.openDiffID.Get() == task.ID {
+			if d := s.openDiff.Get(); d == "" {
+				ui.Text("该任务没有累计变更").Style(smallMuted)
+			} else {
+				ui.Column().Style(sty.Gap(4)).Children(func() {
+					ui.Text("任务累计变更（相对任务开始基线）").Style(smallMuted)
+					diffView(d)
+				})
+			}
+		}
 	})
+}
+
+// toggleDiff 展开/收起任务累计 diff（原右侧审查的「任务」tab）。
+func (s *tasksState) toggleDiff(task store.Task) {
+	if s.openDiffID.Peek() == task.ID {
+		s.openDiffID.Set("")
+		s.openDiff.Set("")
+		return
+	}
+	s.msg.Set("")
+	s.openDiffID.Set("")
+	s.openDiff.Set("")
+	id := task.ID
+	go func() {
+		d, err := s.app.deps.Tasks.GetTaskDiff(id)
+		s.app.post(func() {
+			if err != nil {
+				s.msg.Set(err.Error())
+				return
+			}
+			s.openDiffID.Set(id)
+			s.openDiff.Set(d.Diff)
+		})
+	}()
 }
 
 func (s *tasksState) toggleEvents(task store.Task) {

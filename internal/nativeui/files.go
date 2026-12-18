@@ -106,9 +106,12 @@ func (a *App) insertAtReference(rel string) {
 	a.post(func() { t.focusInputAt(len(next)) })
 }
 
-// filesPanel 侧栏「文件」视图：当前项目目录树，点击文件将 @路径 插入对话框。
+// filesPanel 侧栏「文件」视图：工作区变更（原审查面板「文件」页）与当前项目目录树。
 func (a *App) filesPanel() {
 	f := a.files
+	// 进入「文件」视图时刷新工作区 git 状态与 diff（变更列表、增删行数、回滚）；
+	// post 到下一帧执行，避免渲染期间修改信号。
+	a.post(func() { a.rv.refresh() })
 	ui.Dynamic(func() {
 		root := a.wsPath.Get()
 		_ = f.rev.Get()
@@ -117,12 +120,19 @@ func (a *App) filesPanel() {
 			return
 		}
 		f.load("")
-		ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.Text(shortPath(root)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+			// 工作区变更区：A/M/D、增删行数与回滚。
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				a.rv.changesView()
+			})
+			ui.Box().Style(divider)
 			if err := f.errMsg.Get(); err != "" {
 				ui.Text("读取目录失败：" + err).Style(smallMuted)
 			}
-			f.rows("", 0)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				f.rows("", 0)
+			})
 		})
 	})
 }

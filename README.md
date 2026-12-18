@@ -23,7 +23,7 @@
 - **模型预设**：设置页「添加预设」内置 DeepSeek / 通义千问 / 智谱 GLM / Kimi / 火山方舟 / 硅基流动 / OpenAI 的官方 Base URL 与候选模型（2026-11-27 按官方文档核对），添加后只需填写 API Key；模型 ID 仍可用「检测模型」刷新。
 - **代码检索**：tree-sitter 多语言符号索引（Go / TypeScript / TSX / JavaScript / Python / Rust / Java / C / C++ / C# / Kotlin / Swift / Ruby / PHP / Bash）；`search_code` 命中附带所属符号，新增 `search_symbols` 工具；按文件 mtime 增量刷新。
 - **devtools**：移植自 [go-dev-mcp](https://github.com/fpt/go-dev-mcp) 的 14 个只读工具（Go/Rust/Python 文档查询、目录树、文件检索、Markdown 标题、Go 包概览与代码检查）；配置中写 `tools: ["devtools"]` 一次启用整组，主 Agent 默认启用。
-- **审查面板**：展示工作区相对 HEAD 的 diff，或最近一次已完成任务相对其开始基线的累计 diff；支持复制与导出 .diff。
+- **审查面板**：右侧展示工作区相对 HEAD 的未提交 diff，支持复制与导出 .diff；工作区变更文件列表（A/M/D、增删行数与回滚）与项目目录树在左侧「文件」页，各任务的累计变更（Diff）在左侧「任务」页查看。
 - **自动修复循环**：`run_fix_loop` 在程序内执行「验证 → fixer 子 Agent 修复 → 重测」，默认最多 3 轮；返回每轮摘要与未解决清单。
 - **多工作区**：项目下拉保存最近使用的多个工作区；每个线程绑定创建时的项目，切换线程自动切换工作区（同一时刻仍只操作一个项目）。
 - **可观测性**：设置页「可观测性」可选三种输出——关闭 / 写入本地 SQLite（spans 表）/ 导出 OTLP/HTTP；LLM 调用与工具执行自动生成 span（重启生效）。观测台「追踪」视图可查看最近 trace 与 span 层级。
