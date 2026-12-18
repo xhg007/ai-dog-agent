@@ -1666,7 +1666,9 @@ func (t *threadState) composerView() {
 				ui.Show(func() bool { return len(t.models.Get()) > 0 }, func() {
 					t.modelPickerView()
 				})
-				ui.Button("附件").Tooltip("添加附件：图片或文本文件（可多选）").OnClick(t.pickAttachments)
+				ui.Row().Style(composerPill).Label("附件").Tooltip("添加附件：图片或文本文件（可多选）").OnClick(t.pickAttachments).Children(func() {
+					ui.Text("附件").Style(s.FontSize(12), s.MaxLines(1))
+				})
 				ui.Spacer()
 				ui.Dynamic(func() {
 					empty := strings.TrimSpace(t.input.Get()) == "" && len(t.pendingAttachments.Get()) == 0

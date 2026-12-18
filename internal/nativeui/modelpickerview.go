@@ -13,11 +13,7 @@ import (
 
 // modelPickerView 渲染输入区的模型选择器：按钮 + 可搜索的分组面板（参考 modelpicker 组件）。
 func (t *threadState) modelPickerView() {
-	btn := ui.Row().Style(
-		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
-		s.Padding(4, 8), s.Radius(8), s.Background(s.Palette.Surface),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorPointer),
-	).Label("选择模型").Tooltip("切换模型（下一轮生效）").OnClick(func() {
+	btn := ui.Row().Style(composerPill).Label("选择模型").Tooltip("切换模型（下一轮生效）").OnClick(func() {
 		open := !t.modelPickerOpen.Peek()
 		t.modelPickerOpen.Set(open)
 		if open {

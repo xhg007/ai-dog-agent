@@ -677,6 +677,12 @@ var (
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
 		s.Padding(6, 8), s.Radius(6),
 	)
+	// composerPill 输入区模型选择 / 附件按钮共用的胶囊样式，保证两者高度一致。
+	composerPill = s.Of(
+		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
+		s.Padding(4, 8), s.Radius(8), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorPointer),
+	)
 	projectHeader = s.Of(
 		s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center),
 		s.Padding(8, 10), s.Radius(8),
