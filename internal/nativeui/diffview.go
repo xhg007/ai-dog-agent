@@ -19,12 +19,13 @@ const (
 	diffFile
 )
 
-// diffLineKind 返回一行 diff 的类别。
-func diffLineKind(line string) diffKind {
+// diffLineKind 返回一行 diff 的类别；inHunk 为 true 时表示当前处于 hunk 内，
+// 此时以 "+++ " / "--- " 开头的行按新增/删除着色，而不是当作文件头。
+func diffLineKind(line string, inHunk bool) diffKind {
 	switch {
-	case strings.HasPrefix(line, "diff --git "),
-		strings.HasPrefix(line, "+++ "),
-		strings.HasPrefix(line, "--- "):
+	case strings.HasPrefix(line, "diff --git "):
+		return diffFile
+	case !inHunk && (strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ")):
 		return diffFile
 	case strings.HasPrefix(line, "@@"):
 		return diffHunk
@@ -35,6 +36,24 @@ func diffLineKind(line string) diffKind {
 	default:
 		return diffContext
 	}
+}
+
+// diffKinds 返回整个 diff 每一行的类别，并跟踪 hunk 状态：进入 @@ 后 hunk 内的
+// "+++ " / "--- " 行按新增/删除行着色；遇到 diff --git 开始显示新文件时退出 hunk。
+func diffKinds(lines []string) []diffKind {
+	kinds := make([]diffKind, len(lines))
+	inHunk := false
+	for i, line := range lines {
+		k := diffLineKind(line, inHunk)
+		kinds[i] = k
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			inHunk = false
+		case k == diffHunk:
+			inHunk = true
+		}
+	}
+	return kinds
 }
 
 // maxDiffViewLines 限制逐行渲染的 diff 行数，避免超大 diff 拖慢界面。
@@ -50,13 +69,14 @@ func diffView(d string) {
 		truncated = true
 	}
 	ui.Column().Style(s.Gap(0)).Children(func() {
-		for _, line := range lines {
+		kinds := diffKinds(lines)
+		for i, line := range lines {
 			if line == "" {
 				ui.Text(" ").Style(s.FontSize(12))
 				continue
 			}
 			st := s.Of(s.FontSize(12))
-			switch diffLineKind(line) {
+			switch kinds[i] {
 			case diffFile:
 				st = s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 			case diffHunk:

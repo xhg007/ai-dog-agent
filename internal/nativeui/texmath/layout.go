@@ -300,10 +300,10 @@ func (l *layout) bigOp(a *atom, st style) box {
 	if st.level() == 0 {
 		if b.items[0].g == nil {
 			b = l.char(a.r, a.alpha, em*1.4, a.ink)
-		} else if c := l.m.construction(a.r, true); c != nil {
+		} else if c := l.m.construction(a.r, true); c != nil && len(c.variants) > 0 {
 			v := c.variants[len(c.variants)-1]
 			for i, size := range c.sizes {
-				if size >= l.konst(displayOperatorMinHeight) {
+				if size >= l.konst(displayOperatorMinHeight) && i < len(c.variants) {
 					v = c.variants[i]
 					break
 				}

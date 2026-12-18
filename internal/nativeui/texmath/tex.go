@@ -24,14 +24,70 @@ type formulaKey struct {
 	st   style
 }
 
-var formulaCache sync.Map
+// formulaCacheLimit 是公式排版缓存的最大条数，避免流式输出的中间公式无限占用内存。
+const formulaCacheLimit = 256
+
+// formulaCacheStore 是带条数上限的 LRU 公式缓存。
+type formulaCacheStore struct {
+	mu    sync.Mutex
+	limit int
+	items map[formulaKey]*formula
+	order []formulaKey
+}
+
+func newFormulaCacheStore(limit int) *formulaCacheStore {
+	return &formulaCacheStore{limit: limit, items: make(map[formulaKey]*formula)}
+}
+
+func (c *formulaCacheStore) get(key formulaKey) *formula {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f, ok := c.items[key]
+	if !ok {
+		return nil
+	}
+	c.touchLocked(key)
+	return f
+}
+
+func (c *formulaCacheStore) touchLocked(key formulaKey) {
+	for i, k := range c.order {
+		if k == key {
+			c.order = append(c.order[:i], c.order[i+1:]...)
+			break
+		}
+	}
+	c.order = append(c.order, key)
+}
+
+func (c *formulaCacheStore) put(key formulaKey, f *formula) {
+	if c.limit <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.items[key]; exists {
+		c.items[key] = f
+		c.touchLocked(key)
+		return
+	}
+	for len(c.items) >= c.limit && len(c.order) > 0 {
+		old := c.order[0]
+		c.order = c.order[1:]
+		delete(c.items, old)
+	}
+	c.items[key] = f
+	c.order = append(c.order, key)
+}
+
+var formulaCache = newFormulaCacheStore(formulaCacheLimit)
 
 // typeset lays out src at size in the given TeX style (display for block
 // math, textStyle for inline math). Results are cached per source/size/style.
 func typeset(src string, size float32, st style) *formula {
 	key := formulaKey{src: src, size: size, st: st}
-	if v, ok := formulaCache.Load(key); ok {
-		return v.(*formula)
+	if f := formulaCache.get(key); f != nil {
+		return f
 	}
 	atoms, _ := parse(src)
 	l := &layout{m: mathFace(), size: size}
@@ -48,7 +104,7 @@ func typeset(src string, size float32, st style) *formula {
 		}
 		f.x0, f.y0, f.x1, f.y1 = min(f.x0, x0), min(f.y0, y0), max(f.x1, x1), max(f.y1, y1)
 	}
-	formulaCache.Store(key, f)
+	formulaCache.put(key, f)
 	return f
 }
 

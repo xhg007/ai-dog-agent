@@ -122,7 +122,7 @@ func parseMermaidPie(src string) (mermaidPie, bool) {
 			label := strings.TrimSpace(line[:i])
 			label = strings.Trim(label, `"`)
 			v, err := strconv.ParseFloat(strings.TrimSpace(line[i+1:]), 64)
-			if err != nil || v < 0 {
+			if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 				continue
 			}
 			spec.Slices = append(spec.Slices, mermaidPieSlice{Label: label, Value: v})
@@ -358,8 +358,12 @@ type erBox struct {
 
 // erDiagram 渲染 ER 图：实体卡片排成两列网格，关系用曲线连接并标出基数与关系名。
 func erDiagram(spec mermaidER) {
-	th := ui.Current().Theme()
-	fs := th.FontSize
+	fs := float32(14)
+	if c := ui.Current(); c != nil {
+		if t := c.Theme(); t != nil && t.FontSize > 0 {
+			fs = t.FontSize
+		}
+	}
 	fieldSize := fs - 2
 	nameSize := fs
 	labelSize := fs - 2

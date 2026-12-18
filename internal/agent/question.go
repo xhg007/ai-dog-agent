@@ -49,6 +49,9 @@ func AskUserTool(mgr *question.Manager, sessionID string) (tool.BaseTool, error)
 			}
 			ans, err := mgr.Ask(ctx, sessionID, q, opts, args.Multi)
 			if err != nil {
+				if errors.Is(err, question.ErrCancelled) {
+					return "用户未回答（提问已取消）。", nil
+				}
 				return "", err
 			}
 			return formatQuestionAnswer(opts, ans), nil

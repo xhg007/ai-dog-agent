@@ -31,6 +31,17 @@ func TestParseMermaidPie(t *testing.T) {
 	}
 }
 
+func TestParseMermaidPieRejectsNonFinite(t *testing.T) {
+	src := "pie title 非法数据\n\t\"bad-nan\" : NaN\n\t\"bad-inf\" : +Inf\n\t\"ok\" : 10"
+	spec, ok := parseMermaidPie(src)
+	if !ok {
+		t.Fatal("应保留有效扇区并解析成功")
+	}
+	if len(spec.Slices) != 1 || spec.Slices[0].Label != "ok" {
+		t.Fatalf("Slices = %+v，期望仅保留 ok 扇区", spec.Slices)
+	}
+}
+
 func TestParseMermaidER(t *testing.T) {
 	src := `erDiagram
 	SESSION ||--o{ MESSAGE : contains

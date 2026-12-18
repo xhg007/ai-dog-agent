@@ -74,7 +74,13 @@ func View(s *State, title string, items []Item) ui.Element {
 // draw 构建当前状态下的导图元素。
 func draw(st *State, title string, items []Item) {
 	c := ui.Current()
+	if c == nil {
+		return
+	}
 	t := c.Theme()
+	if t == nil {
+		return
+	}
 	gapX, gapY, pad := t.Space(10), t.Space(2), t.Space(8)
 	padX, padY := t.Space(3), t.Space(1.5)
 	// 中心主题是最后的节点 n，位于各项之后。
@@ -295,7 +301,14 @@ func stackKids(nodes []node, kids []int, x, y, gapY float32, left bool, branch i
 
 // fold 在项 i 的外端显示折叠圆点；折叠时显示其下项的总数。
 func fold(st *State, i int, nd node, ox, oy float32, branch bool, count int) {
-	t := ui.Current().Theme()
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	t := c.Theme()
+	if t == nil {
+		return
+	}
 	closed := st.closed[i]
 	d := t.Space(3.5)
 	if closed {

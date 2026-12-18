@@ -44,6 +44,35 @@ func TestAskUserToolRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAskUserToolCancelled(t *testing.T) {
+	mgr := question.New(nil)
+	tl, err := AskUserTool(mgr, "s1")
+	if err != nil {
+		t.Fatalf("AskUserTool: %v", err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		out, _ := invokeTool(t, tl, `{"question":"选哪个？"}`)
+		done <- out
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(mgr.ListPending()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout waiting pending")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mgr.CancelSession("s1")
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "取消") {
+			t.Fatalf("out = %q，期望包含取消说明", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting cancelled tool result")
+	}
+}
+
 func TestAskUserToolEmptyQuestion(t *testing.T) {
 	tl, err := AskUserTool(question.New(nil), "s1")
 	if err != nil {
