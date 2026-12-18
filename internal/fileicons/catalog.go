@@ -216,7 +216,7 @@ func newerVersion(a, b string) bool {
 			v = v[:i]
 		}
 		var nums []int
-		for _, p := range strings.Split(v, ".") {
+		for p := range strings.SplitSeq(v, ".") {
 			n, _ := strconv.Atoi(p)
 			nums = append(nums, n)
 		}
