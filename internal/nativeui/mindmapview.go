@@ -10,8 +10,9 @@ import (
 	"ai-dog-agent/internal/nativeui/mindmap"
 )
 
-// enableMindmap 在 Markdown 渲染选项上启用思维导图：```mindmap 代码块按缩进大纲
-// 渲染为可折叠、可选中的思维导图。
+// enableMindmap 在 Markdown 渲染选项上启用图表渲染：
+// - ```mindmap 代码块按缩进大纲渲染为思维导图
+// - ```mermaid 代码块按其首行关键字渲染为对应图表（mindmap / pie / erDiagram 等）
 func enableMindmap(o *markdown.Options) {
 	if o == nil {
 		return
@@ -20,6 +21,7 @@ func enableMindmap(o *markdown.Options) {
 		o.Code = map[string]func(b *markdown.CodeBlockView){}
 	}
 	o.Code["mindmap"] = mindmapBlockView
+	o.Code["mermaid"] = mermaidBlockView
 }
 
 // mindmapBlockView 把 ```mindmap 代码块渲染为思维导图；代码块尚未闭合或内容
