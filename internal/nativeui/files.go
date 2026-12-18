@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ai-dog-agent/internal/fileicons"
 	"ai-dog-agent/internal/service"
 )
 
@@ -18,6 +19,9 @@ type filesState struct {
 	loading  map[string]bool
 	rev      *ui.Signal[int]
 	errMsg   *ui.Signal[string]
+
+	iconTheme *fileicons.Theme // 文件图标主题（内嵌 Material Icon Theme）；加载完成前为 nil
+	iconLoad  bool             // 已开始加载，避免重复触发
 }
 
 func newFilesState(a *App) *filesState {
@@ -112,6 +116,7 @@ func (a *App) filesPanel() {
 	// 进入「文件」视图时刷新工作区 git 状态与 diff（变更列表、增删行数、回滚）；
 	// post 到下一帧执行，避免渲染期间修改信号。
 	a.post(func() { a.rv.refresh() })
+	f.loadIconTheme()
 	ui.Dynamic(func() {
 		root := a.wsPath.Get()
 		_ = f.rev.Get()
@@ -164,14 +169,7 @@ func (f *filesState) row(e service.PathEntry, depth int) {
 	if i := strings.LastIndex(name, "/"); i >= 0 {
 		name = name[i+1:]
 	}
-	icon := "📄"
-	if e.IsDir {
-		if f.expanded[e.Path] {
-			icon = "📂"
-		} else {
-			icon = "📁"
-		}
-	}
+	open := f.expanded[e.Path]
 	pad := float32(4 + depth*12)
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
@@ -185,7 +183,85 @@ func (f *filesState) row(e service.PathEntry, depth int) {
 		}
 		f.app.insertAtReference(e.Path)
 	}).Children(func() {
-		ui.Text(icon).Style(s.FontSize(12))
+		f.fileIcon(name, e.IsDir, open, false)
 		ui.Text(name).Style(s.FontSize(12), s.Grow(1), s.MaxLines(1), s.TextColor(s.Palette.Text))
+	})
+}
+
+// loadIconTheme 首次渲染文件树时异步加载内嵌的 Material Icon Theme：
+// 后台读取 VSIX 与主题后在主线程注册图标字体，再缓存主题并重绘文件树。
+func (f *filesState) loadIconTheme() {
+	if f.iconLoad {
+		return
+	}
+	f.iconLoad = true
+	go func() {
+		var th *fileicons.Theme
+		if list := fileicons.BundledThemes(); len(list) > 0 {
+			th, _ = list[0].Load()
+		}
+		f.app.post(func() {
+			if th != nil {
+				_ = th.RegisterFonts()
+			}
+			f.iconTheme = th
+			f.rev.Update(func(v int) int { return v + 1 })
+		})
+	}()
+}
+
+// iconOf 返回条目的文件图标（按当前明暗主题选择外观）；主题未加载或无匹配时返回 nil。
+func (f *filesState) iconOf(name string, dir, open, root bool) *fileicons.Icon {
+	th := f.iconTheme
+	if th == nil {
+		return nil
+	}
+	dark := false
+	if c := ui.Current(); c != nil {
+		if t := c.Theme(); t != nil {
+			dark = t.Dark
+		}
+	}
+	th = th.Appearance(dark)
+	if dir {
+		return th.Folder(name, open, root)
+	}
+	return th.File(name)
+}
+
+// fileIcon 绘制 16×16 的文件/目录图标：主题图片或字体字形；无主题时回退为 emoji。
+func (f *filesState) fileIcon(name string, dir, open, root bool) {
+	ui.Box().Style(
+		s.Width(16), s.Height(16), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		if ic := f.iconOf(name, dir, open, root); ic != nil {
+			if ic.Image != nil {
+				switch src := ic.Image.(type) {
+				case *ui.Bitmap:
+					ui.Image(src).Style(s.Width(16), s.Height(16))
+					return
+				case *ui.SVG:
+					ui.Image(src).Style(s.Width(16), s.Height(16))
+					return
+				}
+			} else if ic.Glyph != 0 {
+				st := s.Of(s.Font(ic.Font), s.FontSize(13*ic.Scale), s.LineHeight(1), s.MaxLines(1))
+				if ic.HasColor {
+					st = s.Of(st, s.TextColor(ic.Color))
+				}
+				ui.Text(string(ic.Glyph)).Style(st)
+				return
+			}
+		}
+		fallback := "📄"
+		if dir {
+			if open {
+				fallback = "📂"
+			} else {
+				fallback = "📁"
+			}
+		}
+		ui.Text(fallback).Style(s.FontSize(12))
 	})
 }
