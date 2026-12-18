@@ -1,13 +1,18 @@
 package nativeui
 
 import (
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ai-dog-agent/internal/fileicons"
 	"ai-dog-agent/internal/service"
+	"ai-dog-agent/internal/winproc"
 )
 
 // filesState 项目文件浏览器状态：目录按需懒加载，展开与加载状态在主线程维护。
@@ -19,6 +24,10 @@ type filesState struct {
 	loading  map[string]bool
 	rev      *ui.Signal[int]
 	errMsg   *ui.Signal[string]
+	selected *ui.Signal[string] // 选中的条目路径（相对路径，空为无）
+
+	lastClickPath string
+	lastClickAt   time.Time
 
 	iconTheme *fileicons.Theme // 文件图标主题（内嵌 Material Icon Theme）；加载完成前为 nil
 	iconLoad  bool             // 已开始加载，避免重复触发
@@ -32,6 +41,7 @@ func newFilesState(a *App) *filesState {
 		loading:  map[string]bool{},
 		rev:      ui.NewSignal(0),
 		errMsg:   ui.NewSignal(""),
+		selected: ui.NewSignal(""),
 	}
 }
 
@@ -175,17 +185,113 @@ func (f *filesState) row(e service.PathEntry, depth int) {
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
 		s.Padding(4, 6, 4, pad), s.Radius(6),
 		s.Cursor(s.CursorPointer),
+		s.Dynamic(func() s.Attr {
+			if f.selected.Get() == e.Path {
+				return s.Background(s.Palette.SurfaceHover)
+			}
+			return s.Background(s.Transparent)
+		}),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
-	).Tooltip(e.Path).OnClick(func() {
-		if e.IsDir {
-			f.toggle(e.Path)
-			return
+	).Tooltip(e.Path).
+		OnClick(func() { f.clickRow(e) }).
+		ContextMenu(func(m *ui.Menu) { f.rowMenu(m, e) }).
+		Children(func() {
+			f.fileIcon(name, e.IsDir, open, false)
+			ui.Text(name).Style(s.FontSize(12), s.Grow(1), s.MaxLines(1), s.TextColor(s.Palette.Text))
+		})
+}
+
+// doubleClickWindow 同一行两次左键点击间隔小于该值时视为双击。
+const doubleClickWindow = 500 * time.Millisecond
+
+// clickRow 处理文件行左键点击：单击选中（目录同时展开/折叠）；
+// 双击文件打开独立预览窗口。
+func (f *filesState) clickRow(e service.PathEntry) {
+	now := time.Now()
+	double := f.lastClickPath == e.Path && now.Sub(f.lastClickAt) < doubleClickWindow
+	f.lastClickPath = e.Path
+	f.lastClickAt = now
+	if double {
+		f.lastClickPath = "" // 防止三击再次触发
+		if !e.IsDir {
+			f.app.OpenFilePreview(e.Path)
 		}
-		f.app.insertAtReference(e.Path)
-	}).Children(func() {
-		f.fileIcon(name, e.IsDir, open, false)
-		ui.Text(name).Style(s.FontSize(12), s.Grow(1), s.MaxLines(1), s.TextColor(s.Palette.Text))
+		return
+	}
+	f.selected.Set(e.Path)
+	if e.IsDir {
+		f.toggle(e.Path)
+	}
+}
+
+// rowMenu 构建文件条目的右键菜单：复制路径、打开系统文件管理器、加入 AI 对话框。
+func (f *filesState) rowMenu(m *ui.Menu, e service.PathEntry) {
+	abs := f.absPath(e.Path)
+	m.Item("复制路径").Tooltip(abs).OnClick(func() {
+		f.app.copyToClipboard(abs, "已复制路径："+abs)
 	})
+	m.Item("打开系统文件管理器").OnClick(func() {
+		if err := openInFileManager(abs, e.IsDir); err != nil {
+			f.app.toast("打开系统文件管理器失败：" + err.Error())
+		}
+	})
+	m.Separator()
+	rel := e.Path
+	if e.IsDir {
+		rel += "/"
+	}
+	m.Item("加入 AI 对话框").OnClick(func() {
+		f.app.insertAtReference(rel)
+	})
+}
+
+// absPath 返回条目相对路径对应的绝对路径。
+func (f *filesState) absPath(rel string) string {
+	root := f.root
+	if root == "" {
+		root = f.app.wsPath.Peek()
+	}
+	return filepath.Join(root, filepath.FromSlash(rel))
+}
+
+// copyToClipboard 通过主窗口写入剪贴板并提示。
+func (a *App) copyToClipboard(text, msg string) {
+	if c := a.ctx.Load(); c != nil {
+		c.WriteClipboard(text)
+	}
+	if msg != "" {
+		a.toast(msg)
+	}
+}
+
+// fileManagerCommand 按系统返回在文件管理器中显示路径的命令。
+func fileManagerCommand(goos, absPath string, isDir bool) (string, []string) {
+	switch goos {
+	case "windows":
+		if isDir {
+			return "explorer.exe", []string{absPath}
+		}
+		return "explorer.exe", []string{"/select,", absPath}
+	case "darwin":
+		if isDir {
+			return "open", []string{absPath}
+		}
+		return "open", []string{"-R", absPath}
+	default:
+		dir := absPath
+		if !isDir {
+			dir = filepath.Dir(absPath)
+		}
+		return "xdg-open", []string{dir}
+	}
+}
+
+// openInFileManager 在系统文件管理器中打开目录，或定位并选中文件。
+func openInFileManager(absPath string, isDir bool) error {
+	name, args := fileManagerCommand(runtime.GOOS, absPath, isDir)
+	cmd := exec.Command(name, args...)
+	winproc.HideConsole(cmd)
+	return cmd.Start()
 }
 
 // loadIconTheme 首次渲染文件树时异步加载内嵌的 Material Icon Theme：
