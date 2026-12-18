@@ -284,8 +284,10 @@ func (s *ChatService) configChanged(sess *chatSession) bool {
 }
 
 // SendMessage 向指定会话发送用户消息，异步执行，过程与结果通过事件流推送。
-// images 为可选的本地图片路径，随用户消息以多模态内容送入模型。
-func (s *ChatService) SendMessage(sessionID string, content string, images ...string) error {
+// SendMessage 向指定会话发送用户消息，异步执行，过程与结果通过事件流推送。
+// attachments 为可选的本地附件路径：图片随用户消息以多模态内容送入模型，
+// 文本文件内容随消息附带（见 userSchemaMessage）。
+func (s *ChatService) SendMessage(sessionID string, content string, attachments ...string) error {
 	sess, err := s.claimSession(sessionID)
 	if err != nil {
 		return err
@@ -317,14 +319,14 @@ func (s *ChatService) SendMessage(sessionID string, content string, images ...st
 	}
 	if sess.title == "" {
 		titleSrc := content
-		if strings.TrimSpace(titleSrc) == "" && len(images) > 0 {
-			titleSrc = "图片消息"
+		if strings.TrimSpace(titleSrc) == "" && len(attachments) > 0 {
+			titleSrc = "附件消息"
 		}
 		sess.title = truncateTitle(titleSrc)
 	}
 	userMsg := StoredMessage{Role: "user", Content: content}
-	if len(images) > 0 {
-		userMsg.Images = append([]string(nil), images...)
+	if len(attachments) > 0 {
+		userMsg.Attachments = append([]string(nil), attachments...)
 	}
 	sess.messages = append(sess.messages, userMsg)
 	sess.lastActive = time.Now()
@@ -335,8 +337,8 @@ func (s *ChatService) SendMessage(sessionID string, content string, images ...st
 	// 创建任务（FR-5.2）：一轮对话 = 一个任务
 	if s.tasks != nil {
 		taskTitle := content
-		if strings.TrimSpace(taskTitle) == "" && len(images) > 0 {
-			taskTitle = "图片消息"
+		if strings.TrimSpace(taskTitle) == "" && len(attachments) > 0 {
+			taskTitle = "附件消息"
 		}
 		taskID, err := s.tasks.Start(sessionID, truncateTitle(taskTitle))
 		if err != nil {

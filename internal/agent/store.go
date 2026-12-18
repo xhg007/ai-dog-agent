@@ -22,7 +22,9 @@ type StoredMessage struct {
 	Role    string   `json:"role"` // user | assistant | tool | error
 	Content string   `json:"content"`
 	Tool    string   `json:"tool,omitempty"`
-	Images  []string `json:"images,omitempty"` // 用户消息附带的图片路径
+	Images  []string `json:"images,omitempty"` // 兼容旧记录：用户消息附带的图片路径
+	// Attachments 用户消息附带的附件路径（图片或文本文件）。
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // sessionRecord 单个会话的内存快照（落盘时拆成 meta.json + messages.jsonl）。
@@ -460,24 +462,87 @@ func historyMessages(msgs []StoredMessage) []*schema.Message {
 	return out
 }
 
-// userSchemaMessage 构造用户消息：带图片附件时使用多模态内容（文本 + image_url base64）。
+// userSchemaMessage 构造用户消息：带附件时使用多模态内容（文本 + image_url base64）；
+// 文本附件读取内容后拼接到用户文本中（纯文本消息，所有模型可用）。
 func userSchemaMessage(m StoredMessage) *schema.Message {
-	if len(m.Images) == 0 {
+	atts := make([]string, 0, len(m.Images)+len(m.Attachments))
+	atts = append(atts, m.Images...)
+	atts = append(atts, m.Attachments...)
+	if len(atts) == 0 {
 		return schema.UserMessage(m.Content)
 	}
-	parts := make([]schema.MessageInputPart, 0, len(m.Images)+1)
-	if m.Content != "" {
-		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: m.Content})
+	text := m.Content
+	var images []string
+	for _, p := range atts {
+		if isImageAttachment(p) {
+			images = append(images, p)
+			continue
+		}
+		if block, ok := textAttachmentBlock(p); ok {
+			if text != "" {
+				text += "\n\n"
+			}
+			text += block
+		}
 	}
-	for _, p := range m.Images {
+	if len(images) == 0 {
+		return schema.UserMessage(text)
+	}
+	parts := make([]schema.MessageInputPart, 0, len(images)+1)
+	if text != "" {
+		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: text})
+	}
+	for _, p := range images {
 		if part, ok := imageInputPart(p); ok {
 			parts = append(parts, part)
 		}
 	}
 	if len(parts) == 0 {
-		return schema.UserMessage(m.Content)
+		return schema.UserMessage(text)
 	}
 	return &schema.Message{Role: schema.User, UserInputMultiContent: parts}
+}
+
+// isImageAttachment 按扩展名判断附件是否为图片（与 nativeui 的图片附件类型一致）。
+func isImageAttachment(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
+}
+
+// maxTextAttachmentBytes 单个文本附件送入模型的内容上限（256 KB，超出截断）。
+const maxTextAttachmentBytes = 256 << 10
+
+// textAttachmentBlock 读取文本附件并包装为可嵌入用户消息的文本块；
+// 读取失败、空文件或二进制内容（含 NUL 字节）时返回 false。
+func textAttachmentBlock(path string) (string, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() <= 0 {
+		return "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return "", false
+	}
+	truncated := false
+	if len(data) > maxTextAttachmentBytes {
+		data = data[:maxTextAttachmentBytes]
+		truncated = true
+	}
+	text := strings.ToValidUTF8(string(data), "\uFFFD")
+	if strings.IndexByte(text, 0) >= 0 {
+		return "", false
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "<attachment path=%q>\n", filepath.Base(path))
+	sb.WriteString(text)
+	if truncated {
+		sb.WriteString("\n…（内容过长，已截断）")
+	}
+	sb.WriteString("\n</attachment>")
+	return sb.String(), true
 }
 
 // maxImageInputBytes 单张图片送入模型的大小上限（10 MB）。

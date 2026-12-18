@@ -30,7 +30,8 @@ type uiMsg struct {
 	running *ui.Signal[bool]
 	open    *ui.Signal[bool]
 	agent   *eventbus.AgentMessageData
-	images  []string // 用户消息附带的本地图片路径
+	// attachments 用户消息附带的本地附件路径（图片或文本文件）。
+	attachments []string
 	// copied 是复制按钮的「已复制」反馈状态（惰性创建）。
 	copied *ui.Signal[bool]
 	// 工具调用耗时与失败状态（用于 trace 风格卡片；零值表示未知）。
@@ -134,24 +135,24 @@ type threadState struct {
 	app *App
 	id  string
 
-	msgs          *ui.Signal[[]*uiMsg]
-	input         *ui.Signal[string]
-	running       *ui.Signal[bool]
-	awaiting      *ui.Signal[bool]
-	streaming     *ui.Signal[bool]
-	usage         *ui.Signal[usageInfo]
-	cost          *ui.Signal[float64]
-	modelName     *ui.Signal[string]
-	modelChoice   *ui.Signal[string]
-	activeModel   *ui.Signal[string]
-	models        *ui.Signal[[]config.ModelConfig]
-	agentID       *ui.Signal[string]
-	threadTitle   *ui.Signal[string]
-	activeAgents  *ui.Signal[[]agentActivity]
-	picker        *ui.Signal[[]pickerItem]
-	pickerKind    *ui.Signal[string]
-	pickerIndex   *ui.Signal[int]
-	pendingImages *ui.Signal[[]string]
+	msgs               *ui.Signal[[]*uiMsg]
+	input              *ui.Signal[string]
+	running            *ui.Signal[bool]
+	awaiting           *ui.Signal[bool]
+	streaming          *ui.Signal[bool]
+	usage              *ui.Signal[usageInfo]
+	cost               *ui.Signal[float64]
+	modelName          *ui.Signal[string]
+	modelChoice        *ui.Signal[string]
+	activeModel        *ui.Signal[string]
+	models             *ui.Signal[[]config.ModelConfig]
+	agentID            *ui.Signal[string]
+	threadTitle        *ui.Signal[string]
+	activeAgents       *ui.Signal[[]agentActivity]
+	picker             *ui.Signal[[]pickerItem]
+	pickerKind         *ui.Signal[string]
+	pickerIndex        *ui.Signal[int]
+	pendingAttachments *ui.Signal[[]string]
 
 	// 输入区交互状态：模型选择面板开合、搜索词与输入框聚焦。
 	modelPickerOpen *ui.Signal[bool]
@@ -182,27 +183,27 @@ type threadState struct {
 
 func newThreadState(a *App) *threadState {
 	t := &threadState{
-		app:           a,
-		msgs:          ui.NewSignalFunc[[]*uiMsg](nil, nil),
-		input:         ui.NewSignal(""),
-		running:       ui.NewSignal(false),
-		awaiting:      ui.NewSignal(false),
-		streaming:     ui.NewSignal(false),
-		usage:         ui.NewSignal(usageInfo{}),
-		cost:          ui.NewSignal(0.0),
-		modelName:     ui.NewSignal(""),
-		modelChoice:   ui.NewSignal(""),
-		activeModel:   ui.NewSignal(""),
-		models:        ui.NewSignalFunc[[]config.ModelConfig](nil, nil),
-		agentID:       ui.NewSignal(""),
-		threadTitle:   ui.NewSignal(""),
-		activeAgents:  ui.NewSignalFunc[[]agentActivity](nil, nil),
-		picker:        ui.NewSignalFunc[[]pickerItem](nil, nil),
-		pickerKind:    ui.NewSignal(""),
-		pickerIndex:   ui.NewSignal(0),
-		pendingImages: ui.NewSignalFunc[[]string](nil, nil),
-		atBottom:      ui.NewSignal(true),
-		agentTick:     ui.NewSignal(time.Now().UnixMilli()),
+		app:                a,
+		msgs:               ui.NewSignalFunc[[]*uiMsg](nil, nil),
+		input:              ui.NewSignal(""),
+		running:            ui.NewSignal(false),
+		awaiting:           ui.NewSignal(false),
+		streaming:          ui.NewSignal(false),
+		usage:              ui.NewSignal(usageInfo{}),
+		cost:               ui.NewSignal(0.0),
+		modelName:          ui.NewSignal(""),
+		modelChoice:        ui.NewSignal(""),
+		activeModel:        ui.NewSignal(""),
+		models:             ui.NewSignalFunc[[]config.ModelConfig](nil, nil),
+		agentID:            ui.NewSignal(""),
+		threadTitle:        ui.NewSignal(""),
+		activeAgents:       ui.NewSignalFunc[[]agentActivity](nil, nil),
+		picker:             ui.NewSignalFunc[[]pickerItem](nil, nil),
+		pickerKind:         ui.NewSignal(""),
+		pickerIndex:        ui.NewSignal(0),
+		pendingAttachments: ui.NewSignalFunc[[]string](nil, nil),
+		atBottom:           ui.NewSignal(true),
+		agentTick:          ui.NewSignal(time.Now().UnixMilli()),
 
 		modelPickerOpen: ui.NewSignal(false),
 		modelQuery:      ui.NewSignal(""),
@@ -259,7 +260,7 @@ func (t *threadState) load(id string) {
 	t.activeAgents.Set(nil)
 	t.atBottom.Set(true)
 	t.clearPicker()
-	t.pendingImages.Set(nil)
+	t.pendingAttachments.Set(nil)
 	t.modelPickerOpen.Set(false)
 	t.modelQuery.Set("")
 	t.queue.Set(nil)
@@ -285,12 +286,12 @@ func (t *threadState) load(id string) {
 	for _, sm := range hist {
 		t.nextID++
 		m := &uiMsg{
-			id:      t.nextID,
-			role:    sm.Role,
-			content: ui.NewSignal(sm.Content),
-			done:    ui.NewSignal(true),
-			tool:    sm.Tool,
-			images:  append([]string(nil), sm.Images...),
+			id:          t.nextID,
+			role:        sm.Role,
+			content:     ui.NewSignal(sm.Content),
+			done:        ui.NewSignal(true),
+			tool:        sm.Tool,
+			attachments: append(append([]string(nil), sm.Images...), sm.Attachments...),
 		}
 		if sm.Role == "tool" {
 			m.running = ui.NewSignal(false)
@@ -403,33 +404,33 @@ func (t *threadState) follow() {
 	}
 }
 
-// send 发送输入框内容（可带图片附件；允许只发图片）。
+// send 发送输入框内容（可带附件；允许只发附件）。
 func (t *threadState) send() {
 	text := strings.TrimSpace(t.input.Peek())
-	imgs := append([]string(nil), t.pendingImages.Peek()...)
-	if (text == "" && len(imgs) == 0) || t.id == "" {
+	atts := append([]string(nil), t.pendingAttachments.Peek()...)
+	if (text == "" && len(atts) == 0) || t.id == "" {
 		return
 	}
 	t.input.Set("")
-	t.pendingImages.Set(nil)
+	t.pendingAttachments.Set(nil)
 	if t.running.Peek() {
 		// 运行中发送：放入队列，待当前回复结束后依次发送。
 		t.queue.Update(func(q []queuedMsg) []queuedMsg {
-			return append(append([]queuedMsg(nil), q...), queuedMsg{text: text, images: imgs})
+			return append(append([]queuedMsg(nil), q...), queuedMsg{text: text, attachments: atts})
 		})
 		return
 	}
-	t.submit(text, imgs)
+	t.submit(text, atts)
 }
 
 // submit 立即发送一条消息；调用方需保证当前未在运行。
-func (t *threadState) submit(text string, imgs []string) {
+func (t *threadState) submit(text string, atts []string) {
 	id := t.id
 	t.usage.Set(usageInfo{})
 	if len(t.msgs.Peek()) == 0 {
 		title := text
 		if title == "" {
-			title = "图片消息"
+			title = "附件消息"
 		}
 		if r := []rune(title); len(r) > 30 {
 			title = string(r[:30])
@@ -437,12 +438,12 @@ func (t *threadState) submit(text string, imgs []string) {
 		t.threadTitle.Set(title)
 	}
 	um := simpleMsg("user", text)
-	um.images = imgs
+	um.attachments = atts
 	t.appendMsg(um)
 	t.running.Set(true)
 	t.awaiting.Set(true)
 	go func() {
-		err := t.app.deps.Chats.SendMessage(id, text, imgs...)
+		err := t.app.deps.Chats.SendMessage(id, text, atts...)
 		if err != nil {
 			t.app.post(func() {
 				if t.id != id {
@@ -453,8 +454,8 @@ func (t *threadState) submit(text string, imgs []string) {
 				if t.input.Peek() == "" {
 					t.input.Set(text)
 				}
-				if len(t.pendingImages.Peek()) == 0 && len(imgs) > 0 {
-					t.pendingImages.Set(imgs)
+				if len(t.pendingAttachments.Peek()) == 0 && len(atts) > 0 {
+					t.pendingAttachments.Set(atts)
 				}
 				t.appendMsg(simpleMsg("error", err.Error()))
 			})
@@ -473,62 +474,76 @@ func (t *threadState) flushQueue() {
 	}
 	item := q[0]
 	t.queue.Set(append([]queuedMsg(nil), q[1:]...))
-	t.submit(item.text, item.images)
+	t.submit(item.text, item.attachments)
 }
 
-// pickImages 打开系统图片选择框，把选中的图片加入待发送附件。
-func (t *threadState) pickImages() {
+// pickAttachments 打开系统文件选择框，把选中的图片或文本文件加入待发送附件。
+func (t *threadState) pickAttachments() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   mygo.FocusedWindow(),
-			Title:    "选择图片",
+			Title:    "选择附件",
 			Multiple: true,
-			Filters: []mygo.FileFilter{{
-				Name:       "图片",
-				MIMETypes:  []string{"image/*"},
-				Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"},
-			}},
+			Filters: []mygo.FileFilter{
+				{
+					Name:       "附件（图片、文本与代码）",
+					MIMETypes:  []string{"image/*", "text/*"},
+					Extensions: append([]string{"png", "jpg", "jpeg", "gif", "webp"}, attachmentExts...),
+				},
+				{
+					Name:       "图片",
+					MIMETypes:  []string{"image/*"},
+					Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"},
+				},
+				{
+					Name:       "文本与文档",
+					Extensions: attachmentExts,
+				},
+				{
+					Name:       "所有文件",
+					Extensions: []string{"*"},
+				},
+			},
 		})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		t.app.post(func() { t.addPendingImages(paths) })
+		t.app.post(func() { t.addPendingAttachments(paths) })
 	}()
 }
 
-// addPendingImages 追加待发送图片：校验格式与大小、去重，并限制总数量。
-func (t *threadState) addPendingImages(paths []string) {
-	cur := append([]string(nil), t.pendingImages.Peek()...)
+// addPendingAttachments 追加待发送附件：校验格式与大小、去重，并限制总数量。
+func (t *threadState) addPendingAttachments(paths []string) {
+	cur := append([]string(nil), t.pendingAttachments.Peek()...)
 	changed := false
 	for _, p := range paths {
-		if len(cur) >= maxPendingImages {
+		if len(cur) >= maxPendingAttachments {
 			break
 		}
-		if !validImageFile(p) {
+		if !validAttachmentFile(p) {
 			continue
 		}
-		dup := slices.Contains(cur, p)
-		if dup {
+		if slices.Contains(cur, p) {
 			continue
 		}
 		cur = append(cur, p)
 		changed = true
 	}
 	if changed {
-		t.pendingImages.Set(cur)
+		t.pendingAttachments.Set(cur)
 	}
 }
 
-// removePendingImage 移除第 idx 个待发送图片。
-func (t *threadState) removePendingImage(idx int) {
-	cur := t.pendingImages.Peek()
+// removePendingAttachment 移除第 idx 个待发送附件。
+func (t *threadState) removePendingAttachment(idx int) {
+	cur := t.pendingAttachments.Peek()
 	if idx < 0 || idx >= len(cur) {
 		return
 	}
 	next := make([]string, 0, len(cur)-1)
 	next = append(next, cur[:idx]...)
 	next = append(next, cur[idx+1:]...)
-	t.pendingImages.Set(next)
+	t.pendingAttachments.Set(next)
 }
 
 func (t *threadState) cancel() {
@@ -1219,14 +1234,16 @@ func (t *threadState) messageRow(m *uiMsg) {
 						s.Padding(8, 12), s.Radius(12), s.Background(s.Palette.Surface), s.MaxWidth(640),
 					)
 				})
-				if len(m.images) > 0 {
-					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6)).Children(func() {
-						for _, p := range m.images {
-							if bmp := loadImageThumb(p, 320); bmp != nil {
-								ui.Image(bmp).Style(s.Width(140), s.Height(140), s.Radius(8))
-							} else {
-								ui.Text(filepath.Base(p)).Style(smallMuted)
+				if len(m.attachments) > 0 {
+					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
+						for _, p := range m.attachments {
+							if isImagePath(p) {
+								if bmp := loadImageThumb(p, 320); bmp != nil {
+									ui.Image(bmp).Style(s.Width(140), s.Height(140), s.Radius(8))
+									continue
+								}
 							}
+							ui.Text("[" + attachmentKindLabel(p) + "] " + filepath.Base(p)).Style(smallMuted)
 						}
 					})
 				}
@@ -1600,16 +1617,16 @@ func (t *threadState) composerView() {
 			}),
 			s.Radius(14), s.Padding(10), s.Gap(8),
 		).Children(func() {
-			// 待发送图片附件（chips，可逐一移除）。
-			ui.Show(func() bool { return len(t.pendingImages.Get()) > 0 }, func() {
+			// 待发送附件（chips，可逐一移除）。
+			ui.Show(func() bool { return len(t.pendingAttachments.Get()) > 0 }, func() {
 				ui.Dynamic(func() {
-					imgs := t.pendingImages.Get()
-					if len(imgs) == 0 {
+					atts := t.pendingAttachments.Get()
+					if len(atts) == 0 {
 						return
 					}
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
-						for i, p := range imgs {
-							t.composerImageChip(i, p)
+						for i, p := range atts {
+							t.composerAttachmentChip(i, p)
 						}
 					})
 				})
@@ -1649,10 +1666,10 @@ func (t *threadState) composerView() {
 				ui.Show(func() bool { return len(t.models.Get()) > 0 }, func() {
 					t.modelPickerView()
 				})
-				ui.Button("图片").Tooltip("添加图片附件（可多选）").OnClick(t.pickImages)
+				ui.Button("附件").Tooltip("添加附件：图片或文本文件（可多选）").OnClick(t.pickAttachments)
 				ui.Spacer()
 				ui.Dynamic(func() {
-					empty := strings.TrimSpace(t.input.Get()) == "" && len(t.pendingImages.Get()) == 0
+					empty := strings.TrimSpace(t.input.Get()) == "" && len(t.pendingAttachments.Get()) == 0
 					// 运行中仅输入为空时显示停止按钮；输入了内容则按钮仍是发送（进入排队）。
 					busy := t.running.Get() && empty
 					t.composerSendButton(busy, empty)
@@ -1662,21 +1679,25 @@ func (t *threadState) composerView() {
 	})
 }
 
-// composerImageChip 渲染待发送图片附件芯片：缩略图、文件名与移除按钮。
-func (t *threadState) composerImageChip(idx int, imgPath string) {
+// composerAttachmentChip 渲染待发送附件芯片：图片显示缩略图，文本文件显示类型标签、文件名与移除按钮。
+func (t *threadState) composerAttachmentChip(idx int, attachPath string) {
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
 		s.Padding(3, 6), s.Radius(8), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		if bmp := loadImageThumb(imgPath, 64); bmp != nil {
-			ui.Image(bmp).Style(s.Width(28), s.Height(28), s.Radius(4))
+		if isImagePath(attachPath) {
+			if bmp := loadImageThumb(attachPath, 64); bmp != nil {
+				ui.Image(bmp).Style(s.Width(28), s.Height(28), s.Radius(4))
+			}
+		} else {
+			ui.Text("["+attachmentKindLabel(attachPath)+"]").Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
 		}
-		ui.Text(filepath.Base(imgPath)).Style(s.FontSize(11), s.MaxWidth(140), s.MaxLines(1))
+		ui.Text(filepath.Base(attachPath)).Style(s.FontSize(11), s.MaxWidth(140), s.MaxLines(1))
 		ui.Box().Style(
 			s.Width(18), s.Height(18), s.Radius(4), s.Cursor(s.CursorPointer),
-		).Label("移除图片").Tooltip("移除图片").OnClick(func() {
-			t.removePendingImage(idx)
+		).Label("移除附件").Tooltip("移除附件").OnClick(func() {
+			t.removePendingAttachment(idx)
 		}).Draw(func(p *ui.Painter, r ui.Rect) {
 			cx, cy, k := r.X+r.W/2, r.Y+r.H/2, r.W/4
 			p.StrokePolyline([][2]float32{{cx - k, cy - k}, {cx + k, cy + k}}, 1.25, s.Palette.TextMuted)

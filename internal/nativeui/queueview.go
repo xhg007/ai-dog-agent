@@ -8,10 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// queuedMsg 是运行中排队等待发送的一条消息（文本与图片附件路径）。
+// queuedMsg 是运行中排队等待发送的一条消息（文本与附件路径）。
 type queuedMsg struct {
-	text   string
-	images []string
+	text        string
+	attachments []string
 }
 
 // queueView 渲染运行中排队消息的卡片（参考 queue 组件）：可折叠、可移除、可提前发送。
@@ -56,15 +56,15 @@ func (t *threadState) queueView() {
 func (t *threadState) queueItemView(idx int, item queuedMsg) {
 	text := strings.TrimSpace(item.text)
 	if text == "" {
-		text = "图片消息"
+		text = "附件消息"
 	}
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center),
 		s.Padding(3, 6), s.Radius(6),
 	).Children(func() {
 		ui.Text(text).Style(s.FontSize(12), s.Grow(1), s.MaxLines(1)).Tooltip(text)
-		if len(item.images) > 0 {
-			ui.Text(fmt.Sprintf("+%d 张图片", len(item.images))).Style(smallMuted)
+		if len(item.attachments) > 0 {
+			ui.Text(fmt.Sprintf("+%d 个附件", len(item.attachments))).Style(smallMuted)
 		}
 		ui.Box().Style(
 			s.Width(22), s.Height(22), s.Radius(4), s.Cursor(s.CursorPointer),
