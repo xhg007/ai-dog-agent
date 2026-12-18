@@ -90,12 +90,14 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 				return "", err
 			}
 			var out strings.Builder
-			out.WriteString(fmt.Sprintf("共 %d 项:\n", len(entries)))
+			fmt.Fprintf(&out, "共 %d 项:\n", len(entries))
 			for _, e := range entries {
 				if e.IsDir {
-					out.WriteString("[目录] " + e.Path + "\n")
+					out.WriteString("[目录] ")
+					out.WriteString(e.Path)
+					out.WriteString("\n")
 				} else {
-					out.WriteString(fmt.Sprintf("%8d  %s\n", e.Size, e.Path))
+					fmt.Fprintf(&out, "%8d  %s\n", e.Size, e.Path)
 				}
 			}
 			return out.String(), nil
