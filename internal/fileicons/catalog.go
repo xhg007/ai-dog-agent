@@ -1,7 +1,7 @@
 package fileicons
 
 import (
-	_ "embed"
+	_ "embed" // 提供 //go:embed 指令所需的导入
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -32,10 +32,11 @@ var (
 // Source is where a theme comes from.
 type Source int
 
+// Bundled 等是主题来源（Source）的取值。
 const (
-	Bundled   Source = iota // with the app
-	Installed               // from a VSIX the user installed
-	Detected                // from an editor's extensions folder
+	Bundled   Source = iota // 随应用内置
+	Installed               // 来自用户安装的 VSIX
+	Detected                // 来自编辑器的扩展目录
 )
 
 // Entry is a theme the user can choose.
