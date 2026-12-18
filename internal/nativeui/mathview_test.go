@@ -1,6 +1,7 @@
 package nativeui
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -46,13 +47,7 @@ func TestMathMarkdownRendering(t *testing.T) {
 		markdown.View(src, &o)
 	}, 500, 400)
 	// 块级公式以 Label 暴露 TeX 源文本，行内公式在文本中占位。
-	found := false
-	for _, s := range tt.Texts() {
-		if s == `\frac{a}{b} + x^2` {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(tt.Texts(), `\frac{a}{b} + x^2`)
 	if !found {
 		t.Fatalf("未找到块级公式渲染节点：%q", tt.Texts())
 	}

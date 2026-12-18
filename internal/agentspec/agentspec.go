@@ -97,7 +97,7 @@ var windowsReservedNames = map[string]bool{
 func validateName(name string) error {
 	n := strings.TrimSpace(name)
 	if n == "" {
-		return errors.New("Agent 名称不能为空")
+		return errors.New("agent 名称不能为空")
 	}
 	if n == "." || n == ".." || strings.ContainsAny(n, `/\`) || strings.Contains(n, "..") {
 		return fmt.Errorf("非法 Agent 名称: %q", name)
@@ -105,11 +105,11 @@ func validateName(name string) error {
 	// 文件名非法字符：Windows 上这些字符会让 os.WriteFile 直接失败，
 	// 提前给出可读错误，避免用户看到系统原始报错。
 	if strings.ContainsAny(n, `:*?"<>|`) || strings.ContainsFunc(n, func(r rune) bool { return r < 0x20 }) {
-		return fmt.Errorf("Agent 名称含非法文件名字符（不允许 : * ? \" < > | 与控制字符）: %q", name)
+		return fmt.Errorf("agent 名称含非法文件名字符（不允许 : * ? \" < > | 与控制字符）: %q", name)
 	}
 	base := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n)))
 	if windowsReservedNames[base] {
-		return fmt.Errorf("Agent 名称是系统保留名: %q", name)
+		return fmt.Errorf("agent 名称是系统保留名: %q", name)
 	}
 	return nil
 }

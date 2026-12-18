@@ -227,7 +227,6 @@ func TestCancelSession(t *testing.T) {
 	m := newTestManager()
 	errc := make(chan error, 2)
 	for _, sid := range []string{"s1", "s2"} {
-		sid := sid
 		go func() {
 			_, err := m.Request(sid, "write_file", sid+".txt", "+ x")
 			errc <- err

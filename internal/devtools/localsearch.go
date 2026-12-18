@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/localsearch.go + internal/infra/filesystem.go — 按扩展名检索文件内容。
+
 package devtools
 
 import (

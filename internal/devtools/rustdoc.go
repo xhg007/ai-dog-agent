@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/rustdoc.go — docs.rs 文档搜索、分页读取与关键词检索。
+
 package devtools
 
 import (
@@ -156,7 +157,7 @@ func writeRustDocBlock(builder *strings.Builder, docblock *html.Node, indent str
 			code := strings.TrimRight(RawInnerText(n, true), "\n")
 			builder.WriteString(indent)
 			builder.WriteString("```\n")
-			for _, line := range strings.Split(code, "\n") {
+			for line := range strings.SplitSeq(code, "\n") {
 				builder.WriteString(indent)
 				builder.WriteString(line)
 				builder.WriteString("\n")

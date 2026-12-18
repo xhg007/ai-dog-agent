@@ -67,8 +67,8 @@ func HardIterationLimit(maxTurns, maxSteps int) int {
 // Budget 零值回退 work 默认值，Token 预算未显式配置时随模型窗口放大。
 func WorkLimits(b agentspec.Budget, contextWindow int) Limits {
 	return limitsWithDefaults(b, Limits{
-		MaxSteps: DefaultWorkMaxSteps,
-		MaxTokens: TokenBudgetFor(contextWindow, DefaultWorkMaxTokens),
+		MaxSteps:    DefaultWorkMaxSteps,
+		MaxTokens:   TokenBudgetFor(contextWindow, DefaultWorkMaxTokens),
 		MaxDuration: DefaultMaxDuration, MaxToolCalls: DefaultWorkMaxToolCalls,
 		MaxCost: DefaultWorkMaxCost, MaxRetries: DefaultMaxRetries,
 	})
@@ -78,8 +78,8 @@ func WorkLimits(b agentspec.Budget, contextWindow int) Limits {
 // Budget 零值回退主 Agent 默认值，Token 预算未显式配置时随模型窗口放大。
 func MainLimits(b agentspec.Budget, contextWindow int) Limits {
 	return limitsWithDefaults(b, Limits{
-		MaxSteps: DefaultMainMaxSteps,
-		MaxTokens: TokenBudgetFor(contextWindow, DefaultMainMaxTokens),
+		MaxSteps:    DefaultMainMaxSteps,
+		MaxTokens:   TokenBudgetFor(contextWindow, DefaultMainMaxTokens),
 		MaxDuration: DefaultMaxDuration, MaxToolCalls: DefaultMainMaxToolCalls,
 		MaxCost: DefaultMainMaxCost, MaxRetries: DefaultMaxRetries,
 	})
@@ -120,6 +120,7 @@ func limitsWithDefaults(b agentspec.Budget, def Limits) Limits {
 // LimitKind 超限类别（事件与错误信息使用）。
 type LimitKind string
 
+// LimitSteps 等是超限类别（LimitKind）的取值。
 const (
 	LimitSteps     LimitKind = "max_steps"
 	LimitTokens    LimitKind = "max_tokens"
@@ -179,8 +180,7 @@ func ClassifyModelError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var exhausted *adk.RetryExhaustedError
-	if errors.As(err, &exhausted) {
+	if exhausted, ok := errors.AsType[*adk.RetryExhaustedError](err); ok {
 		return &RetryExhaustedError{TotalRetries: exhausted.TotalRetries, LastErr: exhausted.LastErr}
 	}
 	if errors.Is(err, adk.ErrExceedMaxRetries) {
@@ -222,10 +222,7 @@ func StartExecution(parent context.Context, limits Limits) (*Execution, context.
 	}
 	hard := 0
 	if limits.MaxSteps > 0 {
-		hard = limits.MaxSteps * 2
-		if hard < limits.MaxSteps+10 {
-			hard = limits.MaxSteps + 10
-		}
+		hard = max(limits.MaxSteps*2, limits.MaxSteps+10)
 	}
 	e := &Execution{limits: limits, started: time.Now(), hardSteps: hard}
 	ctx, cancel := context.WithTimeout(parent, limits.MaxDuration)

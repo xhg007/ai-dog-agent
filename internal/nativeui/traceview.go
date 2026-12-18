@@ -99,7 +99,7 @@ func shimmerText(text string) ui.Element {
 		f := float32(p.Now().UnixMilli()%shimmerPeriod) / float32(shimmerPeriod)
 		center := r.X - band/2 + f*(r.W+band)
 		sw := band / shimmerStrips
-		for k := 0; k < shimmerStrips; k++ {
+		for k := range shimmerStrips {
 			x := center - band/2 + float32(k)*sw
 			a := max(0, 1-absF(x+sw/2-center)/(band/2))
 			alpha := a * a * (3 - 2*a)

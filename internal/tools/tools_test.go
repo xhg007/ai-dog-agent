@@ -142,7 +142,7 @@ func TestListFilesRecursive(t *testing.T) {
 func TestListFilesMaxEntries(t *testing.T) {
 	ws := setupWS(t)
 	root := ws.Root()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		writeFile(t, root, filepath.Join("d", string(rune('a'+i))+".txt"), "x")
 	}
 	entries, err := ListFiles(ws, ".", true, 5)
@@ -219,7 +219,7 @@ func TestSearchCodeMaxResults(t *testing.T) {
 	ws := setupWS(t)
 	root := ws.Root()
 	var sb strings.Builder
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		sb.WriteString("needle\n")
 	}
 	writeFile(t, root, "big.txt", sb.String())

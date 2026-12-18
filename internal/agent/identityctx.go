@@ -42,7 +42,7 @@ type agentWithIdentity struct {
 	adk.Agent
 	agentID string
 	model   config.ModelConfig
-	// lock 与私聊共享（agentSession.mu）：同一 Agent 的 dispatch 与私聊串行执行，
+	// lock 与私聊共享（Session.mu）：同一 Agent 的 dispatch 与私聊串行执行，
 	// 避免两份运行同时改动同一上下文/工具状态。explorer 等不注册会话的 Agent 为 nil。
 	lock *sync.Mutex
 }

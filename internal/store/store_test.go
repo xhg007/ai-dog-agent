@@ -131,7 +131,7 @@ func TestCheckpoints(t *testing.T) {
 func TestAsyncWriterDrain(t *testing.T) {
 	s := openTestStore(t)
 	w := NewAsyncWriter(s, 8)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		w.Submit(func(st Store) error {
 			return st.AppendTaskEvent("t1", "tool_call", `{"i":`+string(rune('0'+i))+`}`)
 		})
@@ -180,17 +180,15 @@ func TestConcurrentReadWrite(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make(chan error, 64)
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			if _, err := s.ListTasks(10); err != nil {
 				errs <- err
 			}
 			if err := s.AppendTaskEvent("base", "tool_call", `{"i":1}`); err != nil {
 				errs <- err
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

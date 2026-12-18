@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Adapted: shared pagination and fixed-domain input validation.
+
 package devtools
 
 import (

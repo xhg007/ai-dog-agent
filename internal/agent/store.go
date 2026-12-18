@@ -493,11 +493,9 @@ func imageInputPart(path string) (schema.MessageInputPart, bool) {
 	return schema.MessageInputPart{
 		Type: schema.ChatMessagePartTypeImageURL,
 		Image: &schema.MessageInputImage{
-			MessagePartCommon: schema.MessagePartCommon{
-				Base64Data: &b64,
-				MIMEType:   imageMIME(path),
-			},
-			Detail: schema.ImageURLDetailAuto,
+			Base64Data: &b64,
+			MIMEType:   imageMIME(path),
+			Detail:     schema.ImageURLDetailAuto,
 		},
 	}, true
 }

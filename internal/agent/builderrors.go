@@ -29,7 +29,7 @@ var codeErrRe = regexp.MustCompile(`^(.+?):(\d+)(?::(\d+))?:\s*(.+)$`)
 func ParseBuildErrors(output string) []CodeError {
 	var out []CodeError
 	seen := make(map[string]bool)
-	for _, raw := range strings.Split(output, "\n") {
+	for raw := range strings.SplitSeq(output, "\n") {
 		line := strings.TrimRight(raw, "\r")
 		m := codeErrRe.FindStringSubmatch(line)
 		if m == nil {

@@ -17,6 +17,8 @@ import (
 // BodyAgentIDField Agent 唯一 ID 在请求体中的自定义字段名
 // （经 OpenAI 兼容协议的扩展字段随每次 chat.completions 请求上送）。
 const BodyAgentIDField = "agent_id"
+
+// BodyUserIDField 所属用户 ID 在请求体中的自定义字段名（work agent 统一为主 Agent ID，空时回退 agentID）。
 const BodyUserIDField = "user_id"
 
 // BodyStreamOptionsField 流式请求选项字段；显式开启 IncludeUsage 时注入
@@ -58,7 +60,7 @@ func extraFields(mc config.ModelConfig, agentID, userID string) map[string]any {
 
 // BuildModel 根据模型配置构建 eino ChatModel；agentID 非空时注入请求体。
 // agentID 标识调用方 Agent，userID 标识所属用户（work agent 统一为主 Agent ID）。
-func BuildModel(ctx context.Context, mc config.ModelConfig, agentID, userID string) (model.ChatModel, error) {
+func BuildModel(ctx context.Context, mc config.ModelConfig, agentID, userID string) (model.ToolCallingChatModel, error) {
 	if mc.APIKey == "" {
 		return nil, fmt.Errorf("模型 %q 缺少 API Key", mc.Name)
 	}

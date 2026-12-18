@@ -587,7 +587,7 @@ func sanitize(s string) string {
 // parseEnv 解析 "KEY=VALUE" 行（跳过空行与 # 注释）。
 func parseEnv(env string) []string {
 	var out []string
-	for _, line := range strings.Split(env, "\n") {
+	for line := range strings.SplitSeq(env, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || !strings.Contains(line, "=") {
 			continue

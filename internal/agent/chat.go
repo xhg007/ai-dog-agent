@@ -209,7 +209,7 @@ func (s *ChatService) ObserveSessions() []SessionObservation {
 }
 
 // ObserveAgents 返回所有会话已注册子 Agent 的只读快照（观测台用）。
-func (s *ChatService) ObserveAgents() []AgentObservation {
+func (s *ChatService) ObserveAgents() []Observation {
 	if s.registry == nil {
 		return nil
 	}

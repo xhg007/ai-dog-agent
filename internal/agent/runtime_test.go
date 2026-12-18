@@ -180,7 +180,7 @@ func TestSubAgentLLMDoesNotCountMainSteps(t *testing.T) {
 	defer cancel()
 
 	// 子 Agent 的模型调用只累计用量，不应触发主 Agent 的步骤上限。
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		exec.AddSubAgentLLM(nil, 0, 0)
 	}
 	if err := exec.StopError(); err != nil {

@@ -179,6 +179,7 @@ func TestShellRun_ContextCancel(t *testing.T) {
 		t.Fatalf("错误应说明被中断: %v", err)
 	}
 }
+
 // TestSplitCommand 引号分词：支持空格路径与未闭合引号报错，反斜杠按字面保留。
 func TestSplitCommand(t *testing.T) {
 	cases := []struct {
@@ -215,6 +216,7 @@ func TestSplitCommand(t *testing.T) {
 		}
 	}
 }
+
 // --- PowerShell / shell 回退（首 token 不是可执行文件）---
 
 // TestShellReadOnly 只有「内建只读 cmdlet + 无 shell 元字符」才可免审批。

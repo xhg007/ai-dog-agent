@@ -53,15 +53,13 @@ func TestAgentWithIdentitySharesLock(t *testing.T) {
 	var cur, peak int32
 	var lock sync.Mutex
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			a := &agentWithIdentity{
 				Agent: &probeAgent{cur: &cur, max: &peak}, agentID: "a1", lock: &lock,
 			}
 			drain(a.Run(context.Background(), &adk.AgentInput{}))
-		}()
+		})
 	}
 	wg.Wait()
 	if got := atomic.LoadInt32(&peak); got != 1 {
@@ -73,13 +71,11 @@ func TestAgentWithIdentitySharesLock(t *testing.T) {
 func TestAgentWithIdentityNilLockParallel(t *testing.T) {
 	var cur, peak int32
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			a := &agentWithIdentity{Agent: &probeAgent{cur: &cur, max: &peak}, agentID: "explorer"}
 			drain(a.Run(context.Background(), &adk.AgentInput{}))
-		}()
+		})
 	}
 	wg.Wait()
 	if got := atomic.LoadInt32(&peak); got < 2 {

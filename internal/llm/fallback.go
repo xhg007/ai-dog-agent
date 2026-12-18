@@ -18,7 +18,7 @@ import (
 // namedModel 带名字的模型（用于切换事件）。
 type namedModel struct {
 	Name string
-	CM   model.ChatModel
+	CM   model.ToolCallingChatModel
 }
 
 // FallbackModel 故障切换装饰器。
@@ -54,7 +54,7 @@ func IsTransientError(err error) bool {
 	return false
 }
 
-func (f *FallbackModel) tryChain(ctx context.Context, invoke func(cm model.ChatModel) error) error {
+func (f *FallbackModel) tryChain(ctx context.Context, invoke func(cm model.ToolCallingChatModel) error) error {
 	var lastErr error
 	for i, nm := range f.chain {
 		err := invoke(nm.CM)
@@ -79,7 +79,7 @@ func (f *FallbackModel) tryChain(ctx context.Context, invoke func(cm model.ChatM
 func (f *FallbackModel) Generate(ctx context.Context, input []*schema.Message,
 	opts ...model.Option) (*schema.Message, error) {
 	var out *schema.Message
-	err := f.tryChain(ctx, func(cm model.ChatModel) error {
+	err := f.tryChain(ctx, func(cm model.ToolCallingChatModel) error {
 		m, e := cm.Generate(ctx, input, opts...)
 		if e != nil {
 			return e
@@ -94,7 +94,7 @@ func (f *FallbackModel) Generate(ctx context.Context, input []*schema.Message,
 func (f *FallbackModel) Stream(ctx context.Context, input []*schema.Message,
 	opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	var out *schema.StreamReader[*schema.Message]
-	err := f.tryChain(ctx, func(cm model.ChatModel) error {
+	err := f.tryChain(ctx, func(cm model.ToolCallingChatModel) error {
 		sr, e := cm.Stream(ctx, input, opts...)
 		if e != nil {
 			return e
@@ -105,17 +105,22 @@ func (f *FallbackModel) Stream(ctx context.Context, input []*schema.Message,
 	return out, err
 }
 
-// BindTools 工具绑定转发到链上第一个支持者。
-func (f *FallbackModel) BindTools(tools []*schema.ToolInfo) error {
+// WithTools 为链上每个模型附加工具，返回新的故障切换模型。
+func (f *FallbackModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	var lastErr error
+	chain := make([]namedModel, 0, len(f.chain))
 	for _, nm := range f.chain {
-		err := nm.CM.BindTools(tools)
-		if err == nil {
-			return nil
+		cm, err := nm.CM.WithTools(tools)
+		if err != nil {
+			lastErr = err
+			continue
 		}
-		lastErr = err
+		chain = append(chain, namedModel{Name: nm.Name, CM: cm})
 	}
-	return lastErr
+	if len(chain) == 0 {
+		return nil, lastErr
+	}
+	return &FallbackModel{chain: chain, notify: f.notify}, nil
 }
 
 // BuildModelChain 按 Models 配置构建带故障切换的模型链：
@@ -125,7 +130,7 @@ func (f *FallbackModel) BindTools(tools []*schema.ToolInfo) error {
 // agentID 标识调用方 Agent，userID 标识所属用户；主 Agent 两者相同，
 // work agent 使用自身 agent_id + 主 Agent 的 user_id。
 func BuildModelChain(ctx context.Context, mgr *config.Manager, agentID, userID string,
-	notify func(from, to, reason string)) (model.ChatModel, string, config.ModelConfig, error) {
+	notify func(from, to, reason string)) (model.ToolCallingChatModel, string, config.ModelConfig, error) {
 	cfg := mgr.Get()
 	activeID := cfg.ActiveModelID
 	var ordered []config.ModelConfig

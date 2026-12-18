@@ -64,7 +64,7 @@ func TestRegistryReRegisterResetsHistory(t *testing.T) {
 
 	as2 := r.Register("s1", testWorkAgent("a1", "Coder v2"))
 	if as2 == as1 {
-		t.Fatal("覆盖应创建新的 agentSession")
+		t.Fatal("覆盖应创建新的 Session")
 	}
 	if len(as2.history) != 0 {
 		t.Fatalf("覆盖后历史应清空: %d", len(as2.history))
@@ -82,7 +82,7 @@ func TestRegistryConcurrentLookup(t *testing.T) {
 	r.Register("s1", testWorkAgent("a2", "Reviewer"))
 
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

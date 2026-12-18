@@ -71,7 +71,7 @@ func diagramCard(children func()) {
 
 // mermaidKind 返回 Mermaid 源码首个非空、非注释行的第一个词（图表类型）。
 func mermaidKind(src string) string {
-	for _, raw := range strings.Split(src, "\n") {
+	for raw := range strings.SplitSeq(src, "\n") {
 		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
 		if line == "" || strings.HasPrefix(line, "%%") {
 			continue
@@ -103,7 +103,7 @@ type mermaidPieSlice struct {
 //		"internal/agentspec" : 15
 func parseMermaidPie(src string) (mermaidPie, bool) {
 	var spec mermaidPie
-	for _, raw := range strings.Split(src, "\n") {
+	for raw := range strings.SplitSeq(src, "\n") {
 		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
 		if line == "" || strings.HasPrefix(line, "%%") {
 			continue
@@ -283,7 +283,7 @@ func parseMermaidER(src string) (mermaidER, bool) {
 		return i
 	}
 	var current = -1
-	for _, raw := range strings.Split(src, "\n") {
+	for raw := range strings.SplitSeq(src, "\n") {
 		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
 		line = strings.TrimSuffix(line, ";")
 		if line == "" || strings.HasPrefix(line, "%%") || strings.EqualFold(line, "erDiagram") {
@@ -299,8 +299,8 @@ func parseMermaidER(src string) (mermaidER, bool) {
 			}
 			continue
 		}
-		if strings.HasSuffix(line, "{") {
-			name := strings.TrimSpace(strings.TrimSuffix(line, "{"))
+		if before, ok := strings.CutSuffix(line, "{"); ok {
+			name := strings.TrimSpace(before)
 			name = erEntityDisplay(name)
 			current = entityIdx(name)
 			continue
@@ -418,7 +418,7 @@ func erDiagram(spec mermaidER) {
 	}
 	rowY := make([]float32, nRows)
 	y := margin
-	for r := 0; r < nRows; r++ {
+	for r := range nRows {
 		rowY[r] = y
 		y += rowHMax[r] + gapY
 	}

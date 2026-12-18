@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Adapted: adds an explicit timeout, status validation and Chinese errors.
+
 package devtools
 
 import (

@@ -100,10 +100,9 @@ func CompressHistory(ctx context.Context, cm model.BaseChatModel,
 		return msgs, result
 	}
 
-	keep := keepRecent * 2 // 一轮≈user+assistant
-	if keep > len(msgs) {
-		keep = len(msgs)
-	}
+	keep := min(
+		// 一轮≈user+assistant
+		keepRecent*2, len(msgs))
 	older := msgs[:len(msgs)-keep]
 	recent := append([]*schema.Message(nil), msgs[len(msgs)-keep:]...)
 	result.Compressed = true
@@ -178,7 +177,7 @@ func summarizeHistory(ctx context.Context, cm model.BaseChatModel,
 }
 
 // compressAgentHistory 压缩 work agent 私聊历史；模型不可用时保持原样。
-func compressAgentHistory(ctx context.Context, as *agentSession) ([]*schema.Message, *CompressionResult) {
+func compressAgentHistory(ctx context.Context, as *Session) ([]*schema.Message, *CompressionResult) {
 	if time.Since(as.lastCompress) < compressCooldown {
 		return as.history, nil
 	}

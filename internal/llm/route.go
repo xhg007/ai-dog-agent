@@ -46,7 +46,7 @@ func ResolveModel(cfg config.Config, ref string) (config.ModelConfig, bool) {
 // 返回模型链、主模型显示名、实际主模型配置（用量按实际模型归因）、错误。
 // 缺 Key/Model ID 的配置跳过；全部不可用时返回错误。
 func BuildWorkModelChain(ctx context.Context, mgr *config.Manager, agentID, userID, specModel string,
-	notify func(from, to, reason string)) (model.ChatModel, string, config.ModelConfig, error) {
+	notify func(from, to, reason string)) (model.ToolCallingChatModel, string, config.ModelConfig, error) {
 	cfg := mgr.Get()
 	var primary config.ModelConfig
 	found := false

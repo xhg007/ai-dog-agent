@@ -95,8 +95,8 @@ func scaleTrayIcon(raw []byte) []byte {
 		return raw
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, trayIconSize, trayIconSize))
-	for y := 0; y < trayIconSize; y++ {
-		for x := 0; x < trayIconSize; x++ {
+	for y := range trayIconSize {
+		for x := range trayIconSize {
 			sx := b.Min.X + x*b.Dx()/trayIconSize
 			sy := b.Min.Y + y*b.Dy()/trayIconSize
 			dst.Set(x, y, src.At(sx, sy))

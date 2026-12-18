@@ -11,7 +11,7 @@ import (
 )
 
 func newCompressUsageSession(t *testing.T, bus *eventbus.Bus, srvURL string,
-	budget agentspec.Budget) (*Registry, *agentSession) {
+	budget agentspec.Budget) (*Registry, *Session) {
 	t.Helper()
 	wa := &WorkAgent{
 		Agent: scriptedAgent(t, "dispatch_coder", &streamScriptModel{chunks: []string{"ok"}}),

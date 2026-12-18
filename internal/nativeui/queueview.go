@@ -45,7 +45,6 @@ func (t *threadState) queueView() {
 			}
 			ui.Column().Style(s.Gap(2)).Children(func() {
 				for i, item := range q {
-					i, item := i, item
 					t.queueItemView(i, item)
 				}
 			})

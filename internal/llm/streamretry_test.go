@@ -29,7 +29,9 @@ func (m *scriptedStreamModel) Generate(ctx context.Context, in []*schema.Message
 	return schema.AssistantMessage("", nil), nil
 }
 
-func (m *scriptedStreamModel) BindTools(tools []*schema.ToolInfo) error { return nil }
+func (m *scriptedStreamModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
 
 func (m *scriptedStreamModel) Stream(ctx context.Context, in []*schema.Message,
 	opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
@@ -73,12 +75,12 @@ func collectStream(t *testing.T, sr *schema.StreamReader[*schema.Message]) (stri
 	}
 }
 
-var testNetworkError = errors.New("failed to receive stream chunk: read tcp 172.16.0.1:61118->103.220.64.100:443: wsarecv: An established connection was aborted by the software in your host machine")
+var errTestNetwork = errors.New("failed to receive stream chunk: read tcp 172.16.0.1:61118->103.220.64.100:443: wsarecv: An established connection was aborted by the software in your host machine")
 
 // TestStreamRetryRecoversAfterNetworkDrop 断流后重连，并与已输出内容去重。
 func TestStreamRetryRecoversAfterNetworkDrop(t *testing.T) {
 	m := &scriptedStreamModel{scripts: []streamScript{
-		{chunks: []string{"你好"}, err: testNetworkError},
+		{chunks: []string{"你好"}, err: errTestNetwork},
 		{chunks: []string{"你好", "世界"}},
 	}}
 	cm := WithStreamRetry(m, 2)
@@ -123,7 +125,7 @@ func TestStreamRetryStopsOnNonNetworkError(t *testing.T) {
 // TestStreamRetryStopsAfterToolCall 已出现 tool call 后不重连，避免工具被重复执行。
 func TestStreamRetryStopsAfterToolCall(t *testing.T) {
 	m := &scriptedStreamModel{scripts: []streamScript{
-		{toolCall: true, err: testNetworkError},
+		{toolCall: true, err: errTestNetwork},
 		{chunks: []string{"retry"}},
 	}}
 	cm := WithStreamRetry(m, 2)
@@ -142,9 +144,9 @@ func TestStreamRetryStopsAfterToolCall(t *testing.T) {
 // TestStreamRetryGivesUpAfterMaxRetries 重试次数用尽后上抛最后一个错误。
 func TestStreamRetryGivesUpAfterMaxRetries(t *testing.T) {
 	m := &scriptedStreamModel{scripts: []streamScript{
-		{chunks: []string{"a"}, err: testNetworkError},
-		{err: testNetworkError},
-		{err: testNetworkError},
+		{chunks: []string{"a"}, err: errTestNetwork},
+		{err: errTestNetwork},
+		{err: errTestNetwork},
 	}}
 	cm := WithStreamRetry(m, 2)
 	sr, err := cm.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
@@ -165,7 +167,7 @@ func TestRetryableStreamError(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{testNetworkError, true},
+		{errTestNetwork, true},
 		{errors.New("read tcp: connection reset by peer"), true},
 		{errors.New("unexpected EOF"), true},
 		{errors.New("i/o timeout"), true},

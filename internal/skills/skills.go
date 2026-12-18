@@ -182,7 +182,7 @@ func splitFrontmatter(data []byte) (frontmatter, string, error) {
 
 // firstLine 取正文第一行非空内容作为描述，去掉 Markdown 标题符号并截断。
 func firstLine(prompt string) string {
-	for _, line := range strings.Split(prompt, "\n") {
+	for line := range strings.SplitSeq(prompt, "\n") {
 		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
 		if line == "" {
 			continue

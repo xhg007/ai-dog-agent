@@ -55,7 +55,7 @@ func parseMindmapOutline(src string) (string, []mindmap.Item) {
 	var title string
 	var items []mindmap.Item
 	var indents []int
-	for _, raw := range strings.Split(src, "\n") {
+	for raw := range strings.SplitSeq(src, "\n") {
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "%%") || strings.HasPrefix(trimmed, "::") {

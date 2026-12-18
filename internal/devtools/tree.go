@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/tree.go + internal/infra/filesystem.go — 目录树输出。
+
 package devtools
 
 import (

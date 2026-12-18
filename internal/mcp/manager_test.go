@@ -150,8 +150,7 @@ func TestMCPToolDenied(t *testing.T) {
 	appr := approval.New(eventbus.New())
 	mgr := NewManager(appr)
 	cfg := config.MCPServerConfig{ID: "s1", Name: "demo"}
-	it := mgr.wrap(cfg, &serverSession{cfg: cfg, session: cs, tools: remoteTools}, "sess-1", "")[0].
-		(eintool.InvokableTool)
+	it := mgr.wrap(cfg, &serverSession{cfg: cfg, session: cs, tools: remoteTools}, "sess-1", "")[0].(eintool.InvokableTool)
 
 	errc := make(chan error, 1)
 	go func() {
@@ -333,6 +332,7 @@ func TestHeadersClient(t *testing.T) {
 		t.Fatalf("应使用 headerRoundTripper, got %T", c.Transport)
 	}
 }
+
 // TestTruncateResult 截断边界与 UTF-8 安全。
 func TestTruncateResult(t *testing.T) {
 	short := "hello"
@@ -419,6 +419,7 @@ func TestMCPToolReconnectsAfterSessionClosed(t *testing.T) {
 		t.Fatal("应已重新建立连接")
 	}
 }
+
 // TestWrapRecordsReadOnlyHint 只读注解被写入包装器。
 func TestWrapRecordsReadOnlyHint(t *testing.T) {
 	mgr := NewManager(approval.New(eventbus.New()))

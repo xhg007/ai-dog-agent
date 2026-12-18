@@ -89,15 +89,16 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 				}
 				return "", err
 			}
-			out := fmt.Sprintf("共 %d 项:\n", len(entries))
+			var out strings.Builder
+			out.WriteString(fmt.Sprintf("共 %d 项:\n", len(entries)))
 			for _, e := range entries {
 				if e.IsDir {
-					out += "[目录] " + e.Path + "\n"
+					out.WriteString("[目录] " + e.Path + "\n")
 				} else {
-					out += fmt.Sprintf("%8d  %s\n", e.Size, e.Path)
+					out.WriteString(fmt.Sprintf("%8d  %s\n", e.Size, e.Path))
 				}
 			}
-			return out, nil
+			return out.String(), nil
 		})
 	if err != nil {
 		return nil, err
@@ -121,19 +122,20 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 			if len(hits) == 0 {
 				return "未找到匹配内容", nil
 			}
-			out := fmt.Sprintf("共 %d 处命中:\n", len(hits))
+			var out strings.Builder
+			out.WriteString(fmt.Sprintf("共 %d 处命中:\n", len(hits)))
 			if len(hits) >= normalizeMaxResults(a.MaxCount) {
-				out += "（已达到结果上限，可能还有更多命中）\n"
+				out.WriteString("（已达到结果上限，可能还有更多命中）\n")
 			}
 			for _, h := range hits {
 				if h.Symbol != "" {
-					out += fmt.Sprintf("%s:%d: %s  [%s %s L%d-L%d]\n",
-						h.File, h.Line, h.Text, h.Kind, h.Symbol, h.StartLine, h.EndLine)
+					out.WriteString(fmt.Sprintf("%s:%d: %s  [%s %s L%d-L%d]\n",
+						h.File, h.Line, h.Text, h.Kind, h.Symbol, h.StartLine, h.EndLine))
 					continue
 				}
-				out += fmt.Sprintf("%s:%d: %s\n", h.File, h.Line, h.Text)
+				out.WriteString(fmt.Sprintf("%s:%d: %s\n", h.File, h.Line, h.Text))
 			}
-			return out, nil
+			return out.String(), nil
 		})
 	if err != nil {
 		return nil, err

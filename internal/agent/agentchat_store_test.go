@@ -9,7 +9,7 @@ import (
 )
 
 // registerWith 用脚本化模型注册一个带完整 Spec 的 work agent。
-func registerWith(t *testing.T, r *Registry, sessionID string, spec agentspec.Spec, reply string) *agentSession {
+func registerWith(t *testing.T, r *Registry, sessionID string, spec agentspec.Spec, reply string) *Session {
 	t.Helper()
 	return r.Register(sessionID, &WorkAgent{
 		Agent: scriptedAgent(t, "dispatch_"+spec.AgentID, &streamScriptModel{chunks: []string{reply}}),
@@ -81,7 +81,7 @@ func TestAgentChatHistoryLimitPersisted(t *testing.T) {
 	first := NewRegistry()
 	first.SetChatStore(dir)
 	as := registerWith(t, first, "s1", persistSpec(), "ok")
-	for i := 0; i < maxHistoryMessages+10; i++ {
+	for range maxHistoryMessages + 10 {
 		if _, err := first.SendMessage(context.Background(), "s1", "orchestrator", as, "msg"); err != nil {
 			t.Fatalf("SendMessage: %v", err)
 		}

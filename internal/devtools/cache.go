@@ -1,5 +1,6 @@
 // 轻量 TTL 缓存：替代 go-dev-mcp 使用的 patrickmn/go-cache，
 // 只保留文档查询需要的最小能力（按 key 存取 + 过期时间）。
+
 package devtools
 
 import (

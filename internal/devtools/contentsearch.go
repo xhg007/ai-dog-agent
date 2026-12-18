@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/contentsearch — line-oriented substring search with limits.
+
 package devtools
 
 import (

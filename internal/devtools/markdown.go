@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/markdown.go — 用 goldmark 扫描 Markdown 标题与行号。
+
 package devtools
 
 import (

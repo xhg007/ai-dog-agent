@@ -4,7 +4,7 @@ package agent
 //   - send_message 工具：主 Agent 与 work agent 均可调用；
 //   - 调用栈经 ctx 传递，限制嵌套深度并拒绝 A→B→A 循环；
 //   - 第一版同步：Registry.SendMessage 等待目标完成并返回文本，带超时；
-//   - 同一 (session, agent) 串行（agentSession.mu），不同 Agent 可并行。
+//   - 同一 (session, agent) 串行（Session.mu），不同 Agent 可并行。
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,9 @@ const (
 )
 
 var (
+	// ErrMessageDepth 私聊嵌套层数超过上限。
 	ErrMessageDepth = errors.New("私聊嵌套层数超过上限")
+	// ErrMessageCycle 检测到私聊循环调用。
 	ErrMessageCycle = errors.New("检测到私聊循环调用")
 )
 
@@ -61,10 +64,8 @@ func pushMessageContext(ctx context.Context, selfID, targetID string) (context.C
 	if parent.depth+1 > MaxMessageDepth {
 		return ctx, fmt.Errorf("%w: 上限 %d", ErrMessageDepth, MaxMessageDepth)
 	}
-	for _, p := range parent.participants {
-		if p == targetID {
-			return ctx, fmt.Errorf("%w: 目标 %s 已在调用链中", ErrMessageCycle, targetID)
-		}
+	if slices.Contains(parent.participants, targetID) {
+		return ctx, fmt.Errorf("%w: 目标 %s 已在调用链中", ErrMessageCycle, targetID)
 	}
 	participants := append(append([]string(nil), parent.participants...), selfID, targetID)
 	next := &messageContext{depth: parent.depth + 1, participants: participants}
@@ -86,7 +87,7 @@ func SendMessageTool(registry *Registry, bus *eventbus.Bus,
 		"向同一会话中的另一个 Agent 发送消息并同步等待其回复。目标用 agent_id、名称或 dispatch 工具名指定。",
 		func(ctx context.Context, args SendMessageArgs) (string, error) {
 			if registry == nil {
-				return "", errors.New("Agent 注册表不可用")
+				return "", errors.New("agent 注册表不可用")
 			}
 			to := strings.TrimSpace(args.To)
 			content := strings.TrimSpace(args.Content)
@@ -137,7 +138,7 @@ func emitAgentMessage(bus *eventbus.Bus, sessionID string, data eventbus.AgentMe
 // SendMessage 同步向目标 Agent 发送消息并等待回复。
 // 同一目标串行执行；历史保留最近 maxHistoryMessages 条消息。
 func (r *Registry) SendMessage(ctx context.Context, sessionID, from string,
-	target *agentSession, content string) (string, error) {
+	target *Session, content string) (string, error) {
 	if target == nil {
 		return "", errors.New("目标 Agent 为空")
 	}

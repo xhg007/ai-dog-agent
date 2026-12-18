@@ -108,13 +108,13 @@ func TaskDiff(ws *workspace.Manager, base GitBaseline) (string, error) {
 // newUntracked 返回 current 中不在 base 里的未跟踪文件（排序后的相对路径）。
 func newUntracked(base, current string) []string {
 	known := make(map[string]bool)
-	for _, l := range strings.Split(base, "\n") {
+	for l := range strings.SplitSeq(base, "\n") {
 		if p := strings.TrimSpace(l); p != "" {
 			known[p] = true
 		}
 	}
 	var out []string
-	for _, l := range strings.Split(current, "\n") {
+	for l := range strings.SplitSeq(current, "\n") {
 		p := strings.TrimSpace(l)
 		if p == "" || known[p] {
 			continue

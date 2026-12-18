@@ -134,7 +134,7 @@ var gitStatusRe = regexp.MustCompile(`^\s*(\S{1,2})\s+(.*)$`)
 
 func parseGitStatus(out string) []fileChange {
 	var res []fileChange
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -171,7 +171,7 @@ func parseDiffStats(diff string) map[string]diffStat {
 	stats := map[string]diffStat{}
 	cur := ""
 	inHunk := false
-	for _, line := range strings.Split(diff, "\n") {
+	for line := range strings.SplitSeq(diff, "\n") {
 		line = strings.TrimRight(line, "\r")
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
@@ -281,7 +281,6 @@ func (r *reviewState) fileChangesView() {
 			ui.Text(g.Dir+"/").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		}
 		for _, c := range g.Files {
-			c := c
 			st := stats[c.Path]
 			letter, color := gitChangeMeta(c.Status)
 			ui.Row().Style(

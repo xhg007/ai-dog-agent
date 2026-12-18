@@ -29,6 +29,7 @@ import (
 // SymbolKind 符号类型（跨语言统一）。
 type SymbolKind string
 
+// KindFunc 等是跨语言统一的符号类型（SymbolKind）的取值。
 const (
 	KindFunc      SymbolKind = "func"
 	KindMethod    SymbolKind = "method"

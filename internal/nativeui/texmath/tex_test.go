@@ -7,7 +7,7 @@ import (
 
 func TestFormulaCacheLimit(t *testing.T) {
 	c := newFormulaCacheStore(3)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		c.put(formulaKey{src: fmt.Sprintf("x^{%d}", i)}, &formula{})
 	}
 	c.mu.Lock()

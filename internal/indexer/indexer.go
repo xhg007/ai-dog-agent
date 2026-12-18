@@ -28,7 +28,7 @@ var ignoreDirs = map[string]bool{
 type ModuleInfo struct {
 	Module    string            `json:"module"`
 	GoVersion string            `json:"goVersion"`
-	Deps      []string          `json:"deps"`    // "path version"
+	Deps      []string          `json:"deps"` // "path version"
 	Replaces  map[string]string `json:"replaces"`
 }
 

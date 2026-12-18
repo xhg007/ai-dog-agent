@@ -30,12 +30,12 @@ const sqliteDriver = "sqlite"
 func Open(path string) (*SQLiteStore, error) {
 	st, err := openConn(path)
 	if err == nil {
-		if merr := st.migrate(); merr == nil {
+		merr := st.migrate()
+		if merr == nil {
 			return st, nil
-		} else {
-			st.Close()
-			err = merr
 		}
+		st.Close()
+		err = merr
 	}
 	// 内存库或空路径没有文件可自愈
 	if path == "" || path == ":memory:" {
@@ -541,12 +541,4 @@ func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 func isTerminal(status string) bool {
 	return IsTerminal(status)
-}
-
-// truncateForLog 日志用截断（避免把大 payload 全量打进日志）。
-func truncateForLog(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return strings.TrimSpace(s[:n]) + "…"
 }

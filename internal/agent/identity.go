@@ -19,18 +19,18 @@ import (
 // 否则用应用级目录；两者都失败时返回新生成 ID（仅本次构建内稳定）。
 func agentIDFor(projectRoot, appDir string) string {
 	if projectRoot != "" {
-		if id, err := config.EnsureProjectAgentID(projectRoot); err == nil {
+		id, err := config.EnsureProjectAgentID(projectRoot)
+		if err == nil {
 			return id
-		} else {
-			slog.Warn("固化项目 agent_id 失败，回退应用级 ID", "root", projectRoot, "err", err)
 		}
+		slog.Warn("固化项目 agent_id 失败，回退应用级 ID", "root", projectRoot, "err", err)
 	}
 	if appDir != "" {
-		if id, err := agentspec.EnsureIDInFile(filepath.Join(appDir, "agent_id")); err == nil {
+		id, err := agentspec.EnsureIDInFile(filepath.Join(appDir, "agent_id"))
+		if err == nil {
 			return id
-		} else {
-			slog.Warn("固化应用级 agent_id 失败", "dir", appDir, "err", err)
 		}
+		slog.Warn("固化应用级 agent_id 失败", "dir", appDir, "err", err)
 	}
 	return agentspec.NewAgentID()
 }

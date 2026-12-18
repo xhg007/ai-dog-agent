@@ -17,6 +17,7 @@ import (
 // Severity 审计严重级别。
 type Severity string
 
+// SeverityLow 等是审计严重级别（Severity）的取值。
 const (
 	SeverityLow    Severity = "low"
 	SeverityMedium Severity = "medium"

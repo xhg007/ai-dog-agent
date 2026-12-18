@@ -7,7 +7,7 @@ package agent
 //   - 不同 Agent 各自持锁，可并行。
 //
 // dispatch_<name> 仍由 adk.NewAgentTool 生成，不经过 Registry 的私聊历史；
-// 但它与私聊共用 agentSession.mu，同一 Agent 的两份执行串行（见设计文档阶段 F）。
+// 但它与私聊共用 Session.mu，同一 Agent 的两份执行串行（见设计文档阶段 F）。
 
 import (
 	"context"
@@ -25,8 +25,8 @@ import (
 	"ai-dog-agent/internal/eventbus"
 )
 
-// agentSession 一个 work agent 的私聊会话。
-type agentSession struct {
+// Session 一个 work agent 的私聊会话。
+type Session struct {
 	spec   agentspec.Spec
 	model  config.ModelConfig // 注册时的实际模型配置（压缩与事件用）
 	agent  adk.Agent
@@ -45,13 +45,13 @@ type agentSession struct {
 type Registry struct {
 	mu       sync.Mutex
 	bus      *eventbus.Bus
-	chats    *agentChatStore                     // 私聊历史持久化（nil 时不落盘）
-	sessions map[string]map[string]*agentSession // sessionID -> agentID -> session
+	chats    *agentChatStore                // 私聊历史持久化（nil 时不落盘）
+	sessions map[string]map[string]*Session // sessionID -> agentID -> session
 }
 
 // NewRegistry 创建注册表。
 func NewRegistry() *Registry {
-	return &Registry{sessions: make(map[string]map[string]*agentSession)}
+	return &Registry{sessions: make(map[string]map[string]*Session)}
 }
 
 // SetChatStore 注入私聊历史存储目录（会话根目录 sessions/）；为空时关闭持久化。
@@ -71,8 +71,8 @@ func (r *Registry) SetBus(bus *eventbus.Bus) {
 // Register 注册/覆盖一个 work agent 会话。
 //   - 首次注册（应用启动后首次构建）：从磁盘恢复上次私聊历史（配置指纹不符则丢弃）；
 //   - 覆盖注册（配置重建）：旧历史对新的提示词/工具集不再有意义，清空内存与磁盘。
-func (r *Registry) Register(sessionID string, wa *WorkAgent) *agentSession {
-	as := &agentSession{
+func (r *Registry) Register(sessionID string, wa *WorkAgent) *Session {
+	as := &Session{
 		spec:  wa.Spec,
 		model: wa.Model,
 		agent: wa.Agent,
@@ -84,7 +84,7 @@ func (r *Registry) Register(sessionID string, wa *WorkAgent) *agentSession {
 	r.mu.Lock()
 	m := r.sessions[sessionID]
 	if m == nil {
-		m = make(map[string]*agentSession)
+		m = make(map[string]*Session)
 		r.sessions[sessionID] = m
 	}
 	_, existed := m[wa.Spec.AgentID]
@@ -107,7 +107,7 @@ func (r *Registry) Register(sessionID string, wa *WorkAgent) *agentSession {
 }
 
 // Lookup 按 agentID → 名称 → dispatch 工具名解析目标。
-func (r *Registry) Lookup(sessionID, ref string) (*agentSession, bool) {
+func (r *Registry) Lookup(sessionID, ref string) (*Session, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, false
@@ -147,8 +147,8 @@ func (r *Registry) Count(sessionID string) int {
 	return len(r.sessions[sessionID])
 }
 
-// AgentObservation 观测台展示的子 Agent 快照（只读，不含私聊历史与运行上下文）。
-type AgentObservation struct {
+// Observation 观测台展示的子 Agent 快照（只读，不含私聊历史与运行上下文）。
+type Observation struct {
 	SessionID string `json:"sessionId"`
 	AgentID   string `json:"agentId"`
 	Name      string `json:"name"`
@@ -158,13 +158,13 @@ type AgentObservation struct {
 }
 
 // ListAll 返回所有会话已注册的子 Agent 快照，按会话、名称、agentId 排序。
-func (r *Registry) ListAll() []AgentObservation {
+func (r *Registry) ListAll() []Observation {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]AgentObservation, 0)
+	out := make([]Observation, 0)
 	for sessionID, m := range r.sessions {
 		for _, as := range m {
-			out = append(out, AgentObservation{
+			out = append(out, Observation{
 				SessionID: sessionID,
 				AgentID:   as.spec.AgentID,
 				Name:      as.spec.Name,

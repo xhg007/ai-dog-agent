@@ -45,7 +45,7 @@ func (m *summaryModel) Stream(ctx context.Context, in []*schema.Message,
 
 func longMessages(n, chars int) []*schema.Message {
 	out := make([]*schema.Message, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		text := strings.Repeat("x", chars)
 		if i%2 == 1 {
 			out = append(out, schema.AssistantMessage(text, nil))
@@ -171,7 +171,7 @@ func TestCompressAgentHistoryAndCooldown(t *testing.T) {
 	srv := summaryServer(t, "私聊摘要")
 	defer srv.Close()
 
-	as := &agentSession{
+	as := &Session{
 		spec: agentspec.Spec{
 			AgentID: "a1", Name: "coder",
 			Context: agentspec.ContextConfig{CompressThreshold: 0.5, KeepRecent: 2},

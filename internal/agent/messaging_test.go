@@ -21,7 +21,7 @@ import (
 // TestPushMessageContextDepth 允许深度 4，第 5 层拒绝。
 func TestPushMessageContextDepth(t *testing.T) {
 	ctx := context.Background()
-	for i := 0; i < MaxMessageDepth; i++ {
+	for i := range MaxMessageDepth {
 		next, err := pushMessageContext(ctx, "a"+strconv.Itoa(i), "b"+strconv.Itoa(i))
 		if err != nil {
 			t.Fatalf("第 %d 层应允许: %v", i+1, err)
@@ -66,7 +66,7 @@ func scriptedAgent(t *testing.T, name string, cm model.BaseChatModel) adk.Agent 
 	return ag
 }
 
-func registerScripted(t *testing.T, r *Registry, sessionID, agentID, name, reply string) *agentSession {
+func registerScripted(t *testing.T, r *Registry, sessionID, agentID, name, reply string) *Session {
 	t.Helper()
 	wa := &WorkAgent{
 		Agent: scriptedAgent(t, "dispatch_"+agentID, &streamScriptModel{chunks: []string{reply}}),
@@ -102,7 +102,7 @@ func TestRegistrySendMessageRoundTripAndHistory(t *testing.T) {
 func TestRegistrySendMessageHistoryLimit(t *testing.T) {
 	r := NewRegistry()
 	as := registerScripted(t, r, "s1", "a1", "coder", "ok")
-	for i := 0; i < 45; i++ {
+	for range 45 {
 		as.history = append(as.history, schema.UserMessage("old"))
 	}
 	if _, err := r.SendMessage(context.Background(), "s1", "orchestrator", as, "new"); err != nil {
@@ -115,8 +115,8 @@ func TestRegistrySendMessageHistoryLimit(t *testing.T) {
 
 // probeModel 记录并发 Stream 峰值，用于验证同 Agent 串行。
 type probeModel struct {
-	cur int32
-	max int32
+	cur atomic.Int32
+	max atomic.Int32
 }
 
 func (m *probeModel) Generate(ctx context.Context, in []*schema.Message,
@@ -126,15 +126,15 @@ func (m *probeModel) Generate(ctx context.Context, in []*schema.Message,
 
 func (m *probeModel) Stream(ctx context.Context, in []*schema.Message,
 	opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	n := atomic.AddInt32(&m.cur, 1)
+	n := m.cur.Add(1)
 	for {
-		old := atomic.LoadInt32(&m.max)
-		if n <= old || atomic.CompareAndSwapInt32(&m.max, old, n) {
+		old := m.max.Load()
+		if n <= old || m.max.CompareAndSwap(old, n) {
 			break
 		}
 	}
 	time.Sleep(50 * time.Millisecond)
-	atomic.AddInt32(&m.cur, -1)
+	m.cur.Add(-1)
 	sr, sw := schema.Pipe[*schema.Message](1)
 	sw.Send(schema.AssistantMessage("ok", nil), nil)
 	sw.Close()
@@ -153,15 +153,13 @@ func TestRegistrySendMessageSerial(t *testing.T) {
 	})
 
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			_, _ = r.SendMessage(context.Background(), "s1", "orchestrator", as, "hi")
-		}()
+		})
 	}
 	wg.Wait()
-	if got := atomic.LoadInt32(&probe.max); got != 1 {
+	if got := probe.max.Load(); got != 1 {
 		t.Fatalf("同一 Agent 应串行，峰值并发=%d", got)
 	}
 }

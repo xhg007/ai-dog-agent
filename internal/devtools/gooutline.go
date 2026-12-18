@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/ast.go — Go 包的依赖、导出声明与调用图概览。
+
 package devtools
 
 import (
@@ -180,17 +181,17 @@ func getTypeSpecType(spec *ast.TypeSpec) string {
 func getTypeSpecInfo(spec *ast.TypeSpec) string {
 	switch t := spec.Type.(type) {
 	case *ast.StructType:
-		if n := len(t.Fields.List); n == 1 {
+		n := len(t.Fields.List)
+		if n == 1 {
 			return "1 field"
-		} else {
-			return fmt.Sprintf("%d fields", n)
 		}
+		return fmt.Sprintf("%d fields", n)
 	case *ast.InterfaceType:
-		if n := len(t.Methods.List); n == 1 {
+		n := len(t.Methods.List)
+		if n == 1 {
 			return "1 method"
-		} else {
-			return fmt.Sprintf("%d methods", n)
 		}
+		return fmt.Sprintf("%d methods", n)
 	case *ast.Ident:
 		return "alias to " + t.Name
 	case *ast.ArrayType:
@@ -322,7 +323,7 @@ func findModuleName(projectPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "module ") {
 			return strings.TrimSpace(strings.TrimPrefix(line, "module")), nil

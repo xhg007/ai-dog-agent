@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -107,16 +108,8 @@ func ReadFile(ws *workspace.Manager, path string, offset, limit int) (string, er
 
 // isBinary 通过 NUL 字节判断是否二进制。
 func isBinary(data []byte) bool {
-	n := len(data)
-	if n > binarySniffSize {
-		n = binarySniffSize
-	}
-	for _, b := range data[:n] {
-		if b == 0 {
-			return true
-		}
-	}
-	return false
+	n := min(len(data), binarySniffSize)
+	return slices.Contains(data[:n], 0)
 }
 
 // ListFiles 列出 workspace 内目录内容。

@@ -61,7 +61,6 @@ func (t *threadState) questionCard(q pendingQuestion) {
 		})
 		ui.Text(q.Question).Style(s.FontSize(13), s.FontWeight(s.Bold))
 		for i, opt := range q.Options {
-			i, opt := i, opt
 			ui.Dynamic(func() {
 				selected := slices.Contains(chosen.Get(), i)
 				bg := s.Background(s.Palette.Surface)

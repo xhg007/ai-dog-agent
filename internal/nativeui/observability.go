@@ -382,8 +382,8 @@ func (o *observabilityState) flush() {
 			ensureSession(ev.SessionID)
 			if strings.HasPrefix(d.Tool, "dispatch_") || d.Tool == "send_message" {
 				name := ""
-				if strings.HasPrefix(d.Tool, "dispatch_") {
-					name = strings.TrimPrefix(d.Tool, "dispatch_")
+				if after, ok := strings.CutPrefix(d.Tool, "dispatch_"); ok {
+					name = after
 				} else {
 					var parsed struct {
 						To string `json:"to"`
@@ -899,7 +899,6 @@ func (o *observabilityState) tracesView() {
 					}
 					sel := o.selectedTrace.Get()
 					for _, tr := range traces {
-						tr := tr
 						bg := s.Background(s.Transparent)
 						if tr.TraceID == sel {
 							bg = s.Background(s.Palette.SurfaceHover)

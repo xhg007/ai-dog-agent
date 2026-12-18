@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: pkg/dq — a small HTML document query library.
+
 package devtools
 
 import (
@@ -33,22 +34,27 @@ import (
 // - Recursive matching: can restart pattern after completion for deeply nested structures
 // - Sibling matching: continues to match additional siblings at each level
 
+// Matcher 表示 HTML 节点匹配器。
 type Matcher interface {
 	Match(n *html.Node) bool
 	Handler(n *html.Node)
 	SubMatchers() []Matcher
 }
 
+// MatchFunc 判断节点是否匹配。
 type MatchFunc func(*html.Node) bool
 
+// MatchHandlerFunc 处理匹配到的节点。
 type MatchHandlerFunc func(*html.Node)
 
+// NodeMatcher 是可复用的基础节点匹配器。
 type NodeMatcher struct {
 	matchFunc   MatchFunc
 	handler     MatchHandlerFunc
 	subMatchers []Matcher
 }
 
+// NewNodeMatcher 创建 NodeMatcher。
 func NewNodeMatcher(
 	matchFunc MatchFunc,
 	handler MatchHandlerFunc,
@@ -61,6 +67,7 @@ func NewNodeMatcher(
 	}
 }
 
+// Match 判断节点 n 是否匹配。
 func (m *NodeMatcher) Match(n *html.Node) bool {
 	if m.matchFunc != nil {
 		return m.matchFunc(n)
@@ -68,16 +75,19 @@ func (m *NodeMatcher) Match(n *html.Node) bool {
 	return false
 }
 
+// Handler 在节点匹配时调用处理函数。
 func (m *NodeMatcher) Handler(n *html.Node) {
 	if m.handler != nil {
 		m.handler(n)
 	}
 }
 
+// SubMatchers 返回子匹配器列表。
 func (m *NodeMatcher) SubMatchers() []Matcher {
 	return m.subMatchers
 }
 
+// Traverse 遍历节点树并按匹配器执行匹配。
 func Traverse(n *html.Node, ms []Matcher) {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode {
@@ -117,6 +127,7 @@ func mergeUniqueMatchers(ma []Matcher, mb ...Matcher) []Matcher {
 	return ma
 }
 
+// NewMatchFunc 根据选择器表达式构造匹配函数。
 func NewMatchFunc(pattern string) MatchFunc {
 	pats := strings.Split(pattern, ",")
 
@@ -177,8 +188,8 @@ func hasID(n *html.Node, pattern string) bool {
 func hasClass(n *html.Node, pattern string) bool {
 	for _, attr := range n.Attr {
 		if attr.Key == "class" {
-			classes := strings.Fields(attr.Val)
-			for _, class := range classes { // Changed 'for class := range classes' to 'for _, class := range classes'
+			classes := strings.FieldsSeq(attr.Val)
+			for class := range classes {
 				match, err := filepath.Match(pattern, class)
 				if err == nil && match {
 					return true
@@ -211,12 +222,12 @@ func hasAttr(n *html.Node, pattern string) bool {
 func matchAttrExpr(n *html.Node, expr string) bool {
 	// Try value operators in order: *=, ^=, $=, =
 	for _, op := range []string{"*=", "^=", "$=", "="} {
-		idx := strings.Index(expr, op)
-		if idx < 0 {
+		before, after, ok := strings.Cut(expr, op)
+		if !ok {
 			continue
 		}
-		key := expr[:idx]
-		val := expr[idx+len(op):]
+		key := before
+		val := after
 		return matchAttrValue(n, key, op, val)
 	}
 	// No operator — existence check
@@ -242,6 +253,7 @@ func matchAttrValue(n *html.Node, key, op, val string) bool {
 	return false
 }
 
+// HasChild 判断节点是否有直接子元素匹配指定选择器。
 func HasChild(n *html.Node, pattern string) bool {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && matchSingle(c, pattern) {
@@ -336,37 +348,38 @@ func InnerText(n *html.Node, recurse bool) string {
 // for which filter returns false. When recurse is true, element children are
 // recursively processed and surrounded by spaces.
 func InnerTextWithFilter(n *html.Node, recurse bool, filter NodeFilter) string {
-	var text string
+	var text strings.Builder
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && !filter(c) {
 			continue
 		}
 
 		if c.Type == html.TextNode {
-			text += strings.TrimSpace(c.Data)
+			text.WriteString(strings.TrimSpace(c.Data))
 		}
 
 		if recurse && c.Type == html.ElementNode {
-			text += fmt.Sprintf(" %s ", InnerTextWithFilter(c, recurse, filter))
+			text.WriteString(fmt.Sprintf(" %s ", InnerTextWithFilter(c, recurse, filter)))
 		}
 	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(text.String())
 }
 
+// RawInnerText 返回节点的原始文本内容。
 func RawInnerText(n *html.Node, recurse bool) string {
 	if n.Type == html.TextNode {
 		return n.Data
 	}
 
-	var text string
+	var text strings.Builder
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && c.Data == "a" && hasAttr(c, "aria-label") {
 			continue
 		}
 
-		text += RawInnerText(c, recurse)
+		text.WriteString(RawInnerText(c, recurse))
 	}
-	return text
+	return text.String()
 }
 
 // RecursiveNodeMatcher handles recursive pattern matching for nested structures
@@ -405,6 +418,7 @@ func NewRecursiveNodeMatcher(
 	}
 }
 
+// Match 判断当前步骤节点是否匹配递归模式。
 func (m *RecursiveNodeMatcher) Match(n *html.Node) bool {
 	if m.currentStep >= len(m.patterns) {
 		return false
@@ -416,6 +430,7 @@ func (m *RecursiveNodeMatcher) Match(n *html.Node) bool {
 	return result
 }
 
+// Handler 在完整匹配递归模式后调用处理函数。
 func (m *RecursiveNodeMatcher) Handler(n *html.Node) {
 	// If we've completed the pattern, call the handler
 	if m.currentStep+1 >= len(m.patterns) {
@@ -425,6 +440,7 @@ func (m *RecursiveNodeMatcher) Handler(n *html.Node) {
 	}
 }
 
+// SubMatchers 返回递归模式的下一步及兄弟匹配器。
 func (m *RecursiveNodeMatcher) SubMatchers() []Matcher {
 	var matchers []Matcher
 

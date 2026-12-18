@@ -40,7 +40,7 @@ func (o *ObservabilityService) OpenWindow() error {
 // ObservationSnapshot 观测窗口的初始快照（前端据此建立 Agent 节点与任务起点）。
 type ObservationSnapshot struct {
 	Sessions     []agent.SessionObservation `json:"sessions"`
-	Agents       []agent.AgentObservation   `json:"agents"`
+	Agents       []agent.Observation        `json:"agents"`
 	Tasks        []store.Task               `json:"tasks"`
 	RunningTasks map[string]string          `json:"runningTasks"` // sessionID -> taskID
 	ServerTime   int64                      `json:"serverTime"`   // Unix 毫秒
@@ -58,7 +58,7 @@ func (o *ObservabilityService) Snapshot() (ObservationSnapshot, error) {
 		ServerTime:   time.Now().UnixMilli(),
 	}
 	if snap.Agents == nil {
-		snap.Agents = []agent.AgentObservation{}
+		snap.Agents = []agent.Observation{}
 	}
 	if o.tasks != nil {
 		tasks, err := o.tasks.ListTasks(100)

@@ -15,6 +15,7 @@ import (
 // ProjectTrustStatus 项目配置信任状态。
 type ProjectTrustStatus string
 
+// ProjectTrusted 等是项目配置信任状态（ProjectTrustStatus）的取值。
 const (
 	ProjectTrusted   ProjectTrustStatus = "trusted"
 	ProjectUntrusted ProjectTrustStatus = "untrusted"

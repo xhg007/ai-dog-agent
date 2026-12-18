@@ -19,6 +19,7 @@ import (
 // Mode tracing 输出方式。
 type Mode string
 
+// ModeOff 关闭（noop，零开销）；ModeSQLite 写入本地 SQLite spans 表；ModeOTLP 导出到 OTLP/HTTP collector。
 const (
 	ModeOff    Mode = "off"    // 关闭（noop，零开销）
 	ModeSQLite Mode = "sqlite" // 写入本地 SQLite spans 表
@@ -137,7 +138,7 @@ func (e *sqliteExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadO
 	for _, s := range spans {
 		attrs := make(map[string]string, len(s.Attributes()))
 		for _, kv := range s.Attributes() {
-			attrs[string(kv.Key)] = kv.Value.Emit()
+			attrs[string(kv.Key)] = kv.Value.String()
 		}
 		events := make([]string, 0, len(s.Events()))
 		for _, ev := range s.Events() {

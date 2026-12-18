@@ -1,6 +1,7 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/validation.go — Go 代码检查结果归纳。
 // 进程执行由 internal/tools 层复用 runCommand 完成，本文件只负责结果分类与摘要。
+
 package devtools
 
 import (

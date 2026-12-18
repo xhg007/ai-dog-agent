@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
 
 	"ai-dog-agent/internal/agentspec"
 	"ai-dog-agent/internal/approval"
@@ -78,10 +79,7 @@ func BuildProjectContext(ws *workspace.Manager) (string, error) {
 	if !wroteSymbols {
 		if syms, err := indexer.ScanSymbols(root); err == nil && len(syms) > 0 {
 			fmt.Fprintf(&sb, "\n## 符号概览（共 %d 个，前 80 个）\n", len(syms))
-			n := len(syms)
-			if n > 80 {
-				n = 80
-			}
+			n := min(len(syms), 80)
 			for _, s := range syms[:n] {
 				if s.Recv != "" {
 					fmt.Fprintf(&sb, "- %s %s.%s (%s:%d)\n", s.Kind, s.Recv, s.Name, s.File, s.Line)
@@ -113,10 +111,7 @@ func writeSymbolOverview(sb *strings.Builder, idx *treesitter.Index, syms []tree
 		}
 		sb.WriteString("\n")
 	}
-	n := len(syms)
-	if n > 80 {
-		n = 80
-	}
+	n := min(len(syms), 80)
 	for _, s := range syms[:n] {
 		recv := ""
 		if s.Recv != "" {
@@ -304,10 +299,8 @@ func newPlainOrchestrator(ctx context.Context, cm model.BaseChatModel,
 	}
 	if len(extraTools) > 0 {
 		cfg.ToolsConfig = adk.ToolsConfig{
-			ToolsNodeConfig: compose.ToolsNodeConfig{
-				Tools:               extraTools,
-				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
-			},
+			Tools:               extraTools,
+			ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
 		}
 	}
 	return adk.NewChatModelAgent(ctx, cfg)
@@ -331,8 +324,11 @@ func retryConfig(maxRetries int) *adk.ModelRetryConfig {
 	}
 	return &adk.ModelRetryConfig{
 		MaxRetries: maxRetries,
-		IsRetryAble: func(ctx context.Context, err error) bool {
-			return err != nil && ctx.Err() == nil
+		ShouldRetry: func(ctx context.Context, rc *adk.TypedRetryContext[*schema.Message]) *adk.TypedRetryDecision[*schema.Message] {
+			if rc.Err == nil || ctx.Err() != nil {
+				return nil
+			}
+			return &adk.TypedRetryDecision[*schema.Message]{Retry: true}
 		},
 	}
 }

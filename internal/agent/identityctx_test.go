@@ -36,7 +36,7 @@ func (t *recordTap) received() []string {
 	return append([]string(nil), t.chunks...)
 }
 
-func drainModelStream(t *testing.T, m model.BaseChatModel, ctx context.Context) string {
+func drainModelStream(ctx context.Context, t *testing.T, m model.BaseChatModel) string {
 	t.Helper()
 	sr, err := m.Stream(ctx, []*schema.Message{{Role: schema.User, Content: "hi"}})
 	if err != nil {
@@ -74,7 +74,7 @@ func TestWithAgentIdentityDisablesTap(t *testing.T) {
 	parent := llm.WithTap(context.Background(), tap)
 
 	// 对照组：主对话 ctx 应当转发增量（旁路 goroutine 异步写入）
-	if got := drainModelStream(t, m, parent); got != "内部推理" {
+	if got := drainModelStream(parent, t, m); got != "内部推理" {
 		t.Fatalf("主对话内容 = %q", got)
 	}
 	if got := waitTapChunks(t, tap, 1); len(got) != 1 {
@@ -83,7 +83,7 @@ func TestWithAgentIdentityDisablesTap(t *testing.T) {
 
 	// 子 Agent ctx：同一模型也不得再追加到主对话 tap
 	child := withAgentIdentity(parent, "explorer", config.ModelConfig{})
-	if got := drainModelStream(t, m, child); got != "内部推理" {
+	if got := drainModelStream(child, t, m); got != "内部推理" {
 		t.Fatalf("子 Agent 内容 = %q", got)
 	}
 	// 给（错误的）旁路 goroutine 一点时间暴露问题

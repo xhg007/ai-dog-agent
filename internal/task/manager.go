@@ -235,11 +235,15 @@ func (m *Manager) LatestTaskDiff(sessionID string) (store.TaskDiff, error) {
 	return m.store.LatestTaskDiff(sessionID)
 }
 
-// ListTasks / TaskEvents / DailyUsage 读透传（TaskService RPC 用）。
+// ListTasks 返回最近任务列表（TaskService RPC 用）。
 func (m *Manager) ListTasks(limit int) ([]store.Task, error) { return m.store.ListTasks(limit) }
+
+// TaskEvents 返回指定任务的事件列表（TaskService RPC 用）。
 func (m *Manager) TaskEvents(id string, n int) ([]store.TaskEvent, error) {
 	return m.store.TaskEvents(id, n)
 }
+
+// DailyUsage 返回最近若干天的用量统计（TaskService RPC 用）。
 func (m *Manager) DailyUsage(days int) ([]store.DailyUsageRow, error) {
 	return m.store.DailyUsage(days)
 }

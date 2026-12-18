@@ -3,6 +3,7 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -660,7 +661,6 @@ func (a *App) getObs() *observabilityState {
 // ---- 样式常量 ----
 
 var (
-	fillRow    = s.Of(s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
 	fillCol    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	mutedText  = s.TextColor(s.Palette.TextMuted)
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
@@ -823,10 +823,8 @@ func (a *App) threadList() {
 				if p == "" {
 					return
 				}
-				for _, x := range order {
-					if x == p {
-						return
-					}
+				if slices.Contains(order, p) {
+					return
 				}
 				order = append(order, p)
 			}

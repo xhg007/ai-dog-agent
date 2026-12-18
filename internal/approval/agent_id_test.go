@@ -40,7 +40,8 @@ func TestAgentIDFromContextEmpty(t *testing.T) {
 	if id := AgentIDFromContext(context.Background()); id != "" {
 		t.Fatalf("空 ctx 应返回空 ID: %q", id)
 	}
-	if id := AgentIDFromContext(nil); id != "" {
+	var nilCtx context.Context
+	if id := AgentIDFromContext(nilCtx); id != "" {
 		t.Fatalf("nil ctx 应返回空 ID: %q", id)
 	}
 	if ctx := WithAgentID(context.Background(), ""); AgentIDFromContext(ctx) != "" {

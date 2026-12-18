@@ -154,7 +154,7 @@ type Config struct {
 	// AgentSmithAuto 任务失败/取消后自动运行 agent-smith（默认关闭）。
 	AgentSmithAuto bool `json:"agentSmithAuto,omitempty" yaml:"agentSmithAuto,omitempty"`
 	// Telemetry OpenTelemetry tracing 配置（FR-5.5，默认关闭）。
-	Telemetry TelemetryConfig `json:"telemetry,omitempty" yaml:"telemetry,omitempty"`
+	Telemetry TelemetryConfig `json:"telemetry" yaml:"telemetry,omitempty"`
 	// TrustedProjects 已确认信任的项目根（绝对路径，已规范化）。
 	TrustedProjects []string `json:"trustedProjects,omitempty" yaml:"trustedProjects,omitempty"`
 	// BlockedProjects 审计高危自动拉黑的项目根（绝对路径）。
@@ -403,7 +403,7 @@ func validateConfig(cfg Config) error {
 			continue // 允许未分配 ID 的草稿条目
 		}
 		if skillIDs[id] {
-			return fmt.Errorf("Skill id 重复: %s", id)
+			return fmt.Errorf("skill id 重复: %s", id)
 		}
 		skillIDs[id] = true
 	}
@@ -436,7 +436,7 @@ func validateConfig(cfg Config) error {
 		default:
 			return fmt.Errorf("MCP Server %q 的 transport 非法: %q（可选 auto/stdio/http/sse）", mcp.Name, mcp.Transport)
 		}
-		for _, line := range strings.Split(mcp.Headers, "\n") {
+		for line := range strings.SplitSeq(mcp.Headers, "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue

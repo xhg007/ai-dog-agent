@@ -114,10 +114,7 @@ func contextRing(f float64, size float32, color s.Color) ui.Element {
 			return
 		}
 		const steps = 32
-		n := int(math.Ceil(f * steps))
-		if n < 1 {
-			n = 1
-		}
+		n := max(int(math.Ceil(f*steps)), 1)
 		pts := make([][2]float32, 0, n+1)
 		for i := 0; i <= n; i++ {
 			a := -math.Pi/2 + 2*math.Pi*f*float64(i)/float64(n)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -504,13 +505,7 @@ func (t *threadState) addPendingImages(paths []string) {
 		if !validImageFile(p) {
 			continue
 		}
-		dup := false
-		for _, x := range cur {
-			if x == p {
-				dup = true
-				break
-			}
-		}
+		dup := slices.Contains(cur, p)
 		if dup {
 			continue
 		}
@@ -601,8 +596,8 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 		if strings.HasPrefix(d.Tool, "dispatch_") || d.Tool == "send_message" {
 			name := ""
 			state := "执行中"
-			if strings.HasPrefix(d.Tool, "dispatch_") {
-				name = strings.TrimPrefix(d.Tool, "dispatch_")
+			if after, ok := strings.CutPrefix(d.Tool, "dispatch_"); ok {
+				name = after
 			} else {
 				state = "私聊中"
 				var parsed struct {
@@ -637,8 +632,8 @@ func (t *threadState) applyEvent(ev eventbus.Event) {
 		}
 		t.streaming.Set(false)
 		ms := t.msgs.Peek()
-		for i := len(ms) - 1; i >= 0; i-- {
-			m := ms[i]
+		for _, m := range slices.Backward(ms) {
+
 			if m.role == "tool" && m.running != nil && m.running.Peek() && m.tool == d.Tool {
 				m.endedAt = time.Now()
 				m.content.Set(d.Content)
@@ -953,13 +948,7 @@ func (t *threadState) focusInputAt(pos int) {
 func (t *threadState) applyPicker(item pickerItem) {
 	kind := t.pickerKind.Peek()
 	val := t.input.Peek()
-	start := t.pickerStart
-	if start < 0 {
-		start = 0
-	}
-	if start > len(val) {
-		start = len(val)
-	}
+	start := min(max(t.pickerStart, 0), len(val))
 	end := len(val)
 	if t.inputEl != nil {
 		if _, e := t.inputEl.TextSelection(); e >= start && e <= len(val) {
@@ -1167,13 +1156,9 @@ func (t *threadState) agentActivityView() {
 		}
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Padding(4, 16)).Children(func() {
 			for _, ag := range items {
-				ag := ag
 				ui.Text(func() string {
 					t.agentTick.Get()
-					secs := (time.Now().UnixMilli() - ag.Since) / 1000
-					if secs < 1 {
-						secs = 1
-					}
+					secs := max((time.Now().UnixMilli()-ag.Since)/1000, 1)
 					return fmt.Sprintf("● %s · %s %ds", ag.Name, ag.State, secs)
 				}).Style(s.FontSize(12), s.TextColor(s.Palette.Success))
 			}
@@ -1599,7 +1584,6 @@ func (t *threadState) composerView() {
 					}
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 						for i, p := range imgs {
-							i, p := i, p
 							t.composerImageChip(i, p)
 						}
 					})
@@ -1614,7 +1598,6 @@ func (t *threadState) composerView() {
 					}
 					ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Align(s.Center)).Children(func() {
 						for _, ref := range refs {
-							ref := ref
 							t.mentionChip(ref)
 						}
 					})

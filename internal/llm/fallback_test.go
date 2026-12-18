@@ -34,8 +34,8 @@ func (f *fakeChatModel) Stream(ctx context.Context, in []*schema.Message, opts .
 	return sr, nil
 }
 
-func (f *fakeChatModel) BindTools(tools []*schema.ToolInfo) error {
-	return nil
+func (f *fakeChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return f, nil
 }
 
 // TestIsTransientError 错误分类：网络错误/429/5xx 可切换，4xx 配置错误不切换。
@@ -131,7 +131,7 @@ func TestFallbackStream(t *testing.T) {
 	notify := func(from, to, reason string) {}
 	fm := NewFallbackModel(
 		[]namedModel{
-			{"primary", &fakeChatModel{name: "primary", err: errors.New("timeout")} },
+			{"primary", &fakeChatModel{name: "primary", err: errors.New("timeout")}},
 			{"backup", &fakeChatModel{name: "backup", text: "ok"}},
 		}, notify)
 

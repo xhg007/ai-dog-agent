@@ -1,5 +1,6 @@
 // Ported from github.com/fpt/go-dev-mcp (MIT License).
 // Original: internal/app/pydoc.go — docs.python.org 模块索引搜索、分页读取与关键词检索。
+
 package devtools
 
 import (

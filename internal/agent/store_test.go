@@ -232,6 +232,7 @@ func TestSessionStoreMigratesLegacy(t *testing.T) {
 		t.Fatalf("迁移后重启恢复失败: %+v err=%v", loaded2, err)
 	}
 }
+
 // TestSessionStoreDeleteCleansBackup 删除会话时一并清理迁移留下的 .bak。
 func TestSessionStoreDeleteCleansBackup(t *testing.T) {
 	dir := t.TempDir()

@@ -24,7 +24,7 @@ const (
 
 // WithStreamRetry 包装模型：流式读取遇到可恢复的网络错误时自动重连并继续输出。
 // maxRetries<=0 时使用默认值。
-func WithStreamRetry(cm model.ChatModel, maxRetries int) model.ChatModel {
+func WithStreamRetry(cm model.ToolCallingChatModel, maxRetries int) model.ToolCallingChatModel {
 	if cm == nil {
 		return nil
 	}
@@ -35,7 +35,7 @@ func WithStreamRetry(cm model.ChatModel, maxRetries int) model.ChatModel {
 }
 
 type streamRetryModel struct {
-	inner      model.ChatModel
+	inner      model.ToolCallingChatModel
 	maxRetries int
 }
 
@@ -43,8 +43,12 @@ func (m *streamRetryModel) Generate(ctx context.Context, in []*schema.Message, o
 	return m.inner.Generate(ctx, in, opts...)
 }
 
-func (m *streamRetryModel) BindTools(tools []*schema.ToolInfo) error {
-	return m.inner.BindTools(tools)
+func (m *streamRetryModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	inner, err := m.inner.WithTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &streamRetryModel{inner: inner, maxRetries: m.maxRetries}, nil
 }
 
 func (m *streamRetryModel) Stream(ctx context.Context, in []*schema.Message,
@@ -172,10 +176,7 @@ func streamRetryDelay(attempt int) time.Duration {
 	if attempt < 1 {
 		attempt = 1
 	}
-	d := streamRetryBaseDelay << (attempt - 1)
-	if d > streamRetryMaxDelay {
-		d = streamRetryMaxDelay
-	}
+	d := min(streamRetryBaseDelay<<(attempt-1), streamRetryMaxDelay)
 	return d
 }
 

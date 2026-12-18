@@ -20,7 +20,9 @@ func (m *canceledChatModel) Stream(ctx context.Context, in []*schema.Message, op
 	return nil, m.err
 }
 
-func (m *canceledChatModel) BindTools(tools []*schema.ToolInfo) error { return nil }
+func (m *canceledChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
 
 func TestFallbackSkipsSwitchWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

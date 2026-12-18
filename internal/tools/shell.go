@@ -142,8 +142,7 @@ func runCommand(ctx context.Context, ws *workspace.Manager, prog string, args []
 		if runCtx.Err() != nil {
 			return "", -1, fmt.Errorf("命令超时（>%v），已终止", shellTimeout)
 		}
-		var exitErr *exec.ExitError
-		if errors.As(e, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](e); ok {
 			// 命令执行完成但非零退出（如编译失败、测试失败）：属预期业务结果
 			return text, exitErr.ExitCode(), nil
 		}

@@ -59,7 +59,7 @@ func TestBackupRestoreAndRetention(t *testing.T) {
 	if err := Save(root, spec); err != nil {
 		t.Fatalf("Save v2: %v", err)
 	}
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if _, err := Backup(root, "coder"); err != nil {
 			t.Fatalf("第 %d 次 Backup: %v", i+1, err)
 		}

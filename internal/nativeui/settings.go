@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -200,7 +201,7 @@ func (s *settingsState) floatField(value float64, onChange func(float64)) {
 
 func splitCSV(v string) []string {
 	var out []string
-	for _, part := range strings.Split(v, ",") {
+	for part := range strings.SplitSeq(v, ",") {
 		if t := strings.TrimSpace(part); t != "" {
 			out = append(out, t)
 		}
@@ -301,7 +302,6 @@ func (s *settingsState) modelsTab() {
 			ui.Text("尚未配置供应商，点击右上角「添加供应商」或「添加预设」。").Style(smallMuted)
 		}
 		for pi := range providers {
-			pi := pi
 			s.providerSection(pi)
 		}
 
@@ -747,7 +747,6 @@ func (s *settingsState) skillsEditor(skills *[]config.SkillConfig) {
 			ui.Text("暂无 Skill。").Style(smallMuted)
 		}
 		for i := range list {
-			i := i
 			sk := list[i]
 			readOnly := isDirSkill(sk)
 			ui.Column().Style(cardStyle, sty.Padding(12), sty.Gap(6)).Children(func() {
@@ -849,7 +848,6 @@ func (s *settingsState) mcpEditor(mcps *[]config.MCPServerConfig) {
 			ui.Text("暂无 MCP Server。").Style(smallMuted)
 		}
 		for i := range list {
-			i := i
 			s.mcpCard(mcps, i, list[i])
 		}
 	})
@@ -1100,7 +1098,6 @@ func (s *settingsState) projectAgentsSection() {
 			ui.Text("暂无项目 Agent，点击右上角「添加 Agent」创建。").Style(smallMuted)
 		}
 		for i := range s.agents {
-			i := i
 			s.agentCard(i)
 		}
 	})
@@ -1417,7 +1414,6 @@ func (s *settingsState) securityTab() {
 			ui.Text("白名单为空：所有 run_shell 命令都需审批。").Style(smallMuted)
 		}
 		for i := range s.cfg.ShellWhitelist {
-			i := i
 			w := s.cfg.ShellWhitelist[i]
 			ui.Row().Style(sty.Direction(sty.Horizontal), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 				ui.Text(w).Style(sty.FontSize(12), sty.Grow(1))
@@ -1449,11 +1445,9 @@ func (s *settingsState) addWhitelistEntry() {
 	if v == "" {
 		return
 	}
-	for _, x := range s.cfg.ShellWhitelist {
-		if x == v {
-			s.newWhitelist.Set("")
-			return
-		}
+	if slices.Contains(s.cfg.ShellWhitelist, v) {
+		s.newWhitelist.Set("")
+		return
 	}
 	s.cfg.ShellWhitelist = append(s.cfg.ShellWhitelist, v)
 	s.newWhitelist.Set("")
