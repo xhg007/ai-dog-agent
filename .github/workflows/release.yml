@@ -1,0 +1,127 @@
+name: Release
+
+# 推送 v* 标签或手动触发：先按平台矩阵打包（go tool mygo build），
+# 全部打包成功后统一发布到 GitHub Release。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（如 v0.2.0，需与 mygo.json 的 version 一致）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 打包 (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-amd64
+            os: windows-latest
+            platform: windows/amd64
+          - name: linux-amd64
+            os: ubuntu-latest
+            platform: linux/amd64
+          - name: macOS
+            os: macos-latest
+            platform: auto
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 构建
+        shell: bash
+        env:
+          # go-tree-sitter 依赖 cgo；mygo build 在未设置时默认 CGO_ENABLED=0
+          CGO_ENABLED: '1'
+        run: |
+          platform="${{ matrix.platform }}"
+          if [ "$platform" = "auto" ]; then
+            case "$(uname -m)" in
+              arm64) platform="darwin/arm64" ;;
+              *) platform="darwin/amd64" ;;
+            esac
+          fi
+          echo "构建目标: $platform"
+          go tool mygo build -platform "$platform"
+
+      - name: 收集发布产物
+        shell: bash
+        run: |
+          mkdir -p dist
+          case "${{ matrix.name }}" in
+            windows-amd64)
+              cp build/windows-amd64/*-setup-*.exe dist/
+              ;;
+            linux-amd64)
+              cp build/linux-amd64/*.tar.gz build/linux-amd64/*.deb build/linux-amd64/*.rpm dist/
+              ;;
+            macOS)
+              cp build/darwin-*/*.dmg dist/
+              ;;
+          esac
+          echo "发布产物："
+          ls -lh dist
+
+      - name: 上传打包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验标签与 mygo.json 版本一致
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' mygo.json | head -n1)
+          echo "标签: $tag，mygo.json version: $version"
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::发布标签 $tag 与 mygo.json 中的 version（$version）不一致，请先修改 mygo.json 再打标签"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          ls -lh dist
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag 已存在，上传/覆盖产物"
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "$tag" --generate-notes
+          fi
