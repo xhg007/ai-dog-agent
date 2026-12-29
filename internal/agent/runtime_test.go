@@ -224,3 +224,95 @@ func TestAppendStepHint(t *testing.T) {
 		t.Fatalf("子 Agent 不应追加提示: %d", len(got))
 	}
 }
+
+func TestExecutionToolCallHint(t *testing.T) {
+	e, _, cancel := StartExecution(context.Background(), Limits{
+		MaxSteps: 10, MaxTokens: 1_000_000, MaxToolCalls: 10, MaxCost: 0, MaxDuration: time.Minute,
+	})
+	defer cancel()
+
+	for range 5 {
+		e.AddToolCall()
+	}
+	if hint := e.ToolCallHint(); hint != "" {
+		t.Fatalf("未到 60%% 不应提示: %q", hint)
+	}
+	e.AddToolCall() // 6/10 = 60%
+	hint := e.ToolCallHint()
+	if !strings.Contains(hint, "6/10") || !strings.Contains(hint, "剩余 4 次") {
+		t.Fatalf("60%% 应提示剩余预算: %q", hint)
+	}
+	if again := e.ToolCallHint(); again != "" {
+		t.Fatalf("同一阶段不应重复提示: %q", again)
+	}
+	for range 3 {
+		e.AddToolCall()
+	}
+	hint = e.ToolCallHint() // 9/10 >= 85%
+	if !strings.Contains(hint, "9/10") || !strings.Contains(hint, "仅剩 1 次") {
+		t.Fatalf("85%% 应给出最后警告: %q", hint)
+	}
+	if e.StopError() != nil {
+		t.Fatalf("提示不应终止执行: %v", e.StopError())
+	}
+}
+
+// TestSubAgentToolBudget 子 Agent 工具调用按自身预算单独计数并终止，
+// 不占用主 Agent 的 MaxToolCalls。
+func TestSubAgentToolBudget(t *testing.T) {
+	exec, _, cancel := StartExecution(context.Background(), Limits{
+		MaxSteps: 10, MaxTokens: 1_000_000, MaxToolCalls: 40, MaxCost: 0, MaxDuration: time.Minute,
+	})
+	defer cancel()
+	budget := newAgentBudget(Limits{MaxToolCalls: 2})
+
+	exec.AddSubAgentToolCall("explorer", budget)
+	exec.AddSubAgentToolCall("explorer", budget)
+	if err := exec.StopError(); err != nil {
+		t.Fatalf("未超预算不应终止: %v", err)
+	}
+	exec.AddSubAgentToolCall("explorer", budget)
+	err := exec.StopError()
+	if !errors.Is(err, ErrMaxToolCalls) {
+		t.Fatalf("应触发 ErrMaxToolCalls: %v", err)
+	}
+	var le *LimitError
+	if !errors.As(err, &le) || le.Agent != "explorer" || le.Limit != 2 || le.Used != 3 {
+		t.Fatalf("LimitError 应带子 Agent 标识与用量: %+v", le)
+	}
+	if got := exec.Snapshot().ToolCalls; got != 0 {
+		t.Fatalf("子 Agent 工具调用不应计入主 Agent 计数: %d", got)
+	}
+}
+
+// TestAppendBudgetHintSubAgent 子 Agent 的工具预算提示随模型输入注入。
+func TestAppendBudgetHintSubAgent(t *testing.T) {
+	exec, _, cancel := StartExecution(context.Background(), Limits{MaxToolCalls: 40})
+	defer cancel()
+	budget := newAgentBudget(Limits{MaxToolCalls: 5})
+	subCtx := withObsInfo(context.Background(), &obsInfo{Exec: exec, SubAgent: true, Budget: budget})
+	in := []*schema.Message{schema.UserMessage("hi")}
+
+	for range 3 {
+		exec.AddSubAgentToolCall("explorer", budget)
+	}
+	got := appendStepHint(subCtx, in)
+	if len(got) != 2 || !strings.Contains(got[1].Content, "3/5") {
+		t.Fatalf("子 Agent 应追加工具预算提示: %+v", got)
+	}
+}
+
+func TestLimitErrorFormat(t *testing.T) {
+	err := &LimitError{Kind: LimitToolCalls, Limit: 30, Used: 31, Sentinel: ErrMaxToolCalls}
+	if got, want := err.Error(), "超过最大工具调用次数（上限 30，已用 31）"; got != want {
+		t.Fatalf("计数类上限应显示整数: got %q, want %q", got, want)
+	}
+	sub := &LimitError{Kind: LimitToolCalls, Limit: 30, Used: 31, Sentinel: ErrMaxToolCalls, Agent: "explorer"}
+	if got := sub.Error(); !strings.HasPrefix(got, "子 Agent explorer ") {
+		t.Fatalf("子 Agent 超限应带 agent_id: %q", got)
+	}
+	cost := &LimitError{Kind: LimitCost, Limit: 1.5, Used: 1.75, Sentinel: ErrBudgetExceeded}
+	if got := cost.Error(); !strings.Contains(got, "上限 1.50，已用 1.75") {
+		t.Fatalf("成本上限保留两位小数: %q", got)
+	}
+}

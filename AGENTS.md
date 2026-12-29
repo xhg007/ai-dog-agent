@@ -8,7 +8,7 @@
 - 入口：`main.go`（MyGo 原生窗口与各 Service 装配，`mygo.App.WhenReady` 启动原生 UI）
 - 界面：`internal/nativeui`，MyGo 原生 UI（`github.com/egoist/mygo/ui`，纯 Go 视图与信号，无 HTML/TS/WebView）
 - 配置与资源：`mygo.json`（应用名/版本/输出目录），`resources/icon.png`（图标），`resources/<os>-<arch>/`（平台共享库）
-- 详细架构见 `README.md` 与 `docs/REQUIREMENTS.md`（历史文档中的 Wails / React 描述属于迁移前方案）
+- 详细架构见 `README.md`、`docs/REQUIREMENTS.md` 与 `CODEGRAPH.md`；`docs/superpowers/` 为迁移前历史归档（Wails / React / DuckDB 描述不代表现状）
 - 代码导航索引：`CODEGRAPH.md`（分层依赖、模块职责、关键数据流与速查表；包结构或职责变化时同步更新）
 
 ## Commands
@@ -21,6 +21,7 @@
 - 构建脚本会设置 `CGO_ENABLED=1`；MyGo CLI 会把界面所需的本地库（如 libghostty-vt）随应用打包
 - 更换应用图标：`.\convert-logo.ps1 -Svg logo.svg`（需 ImageMagick，输出 `resources/icon.png`）
 - 写完代码静态分析：`.\optimize-go.ps1`（gofmt / gopls quickfix / go fix / go vet / staticcheck，只输出建议不改写文件）
+- 发布：推送与 `mygo.json` 中 `version` 一致的标签（`v0.2.0` 或 `0.2.0`），GitHub Actions 自动多平台打包并创建 Release（`.github/workflows/release.yml`）
 
 ## Architecture
 

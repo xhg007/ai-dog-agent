@@ -45,6 +45,24 @@ type searchSymbolsArgs struct {
 // NoArgs 空参数结构（无参数工具使用）。
 type NoArgs struct{}
 
+// emptySearchHint 检索无命中时给出纠错建议，避免模型用相同参数反复重试。
+func emptySearchHint(a searchArgs) string {
+	var sb strings.Builder
+	sb.WriteString("未找到匹配内容。请检查并调整后再试：")
+	if a.IsRegex {
+		sb.WriteString("1) 正则按 RE2 语法书写（如 ^func  匹配行首函数定义，避免 [^t]ype 这类无效字符类）；")
+	} else {
+		sb.WriteString("1) 当前按字面量匹配，正则请设 is_regex=true；")
+	}
+	if a.Glob != "" {
+		sb.WriteString("2) glob 匹配相对路径且支持 **（按目录用 internal/**/*.go，或省略 glob 检索全部）；")
+	} else {
+		sb.WriteString("2) 可缩小范围：加 glob（如 internal/**/*.go）；")
+	}
+	sb.WriteString("3) 查找函数/类型/方法定义改用 search_symbols；不要用完全相同的参数重复检索。")
+	return sb.String()
+}
+
 // ReadOnlyToolset 构建只读工具集（免审批）：
 // read_file / list_files / search_code / search_symbols / git_diff / git_status。
 func ReadOnlyToolset(ws *workspace.Manager) []tool.BaseTool {
@@ -108,8 +126,10 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 	toolList = append(toolList, listFilesTool)
 
 	searchCodeTool, err := utils.InferTool("search_code",
-		"在 workspace 内按行检索代码，返回 文件:行号:内容。自动选择后端（ripgrep → grep → 内置）；"+
-			"glob 支持路径与 **；默认忽略 .git/node_modules/dist/vendor 等。",
+		"在 workspace 内按行检索代码，返回 文件:行号:内容（命中尽量附带所属符号）。"+
+			"is_regex=false 按字面量匹配；is_regex=true 按 RE2 正则匹配（如 ^func 匹配行首函数定义）。"+
+			"glob 匹配相对路径且支持 **（如 internal/**/*.go），省略则检索全部文件；默认忽略 .git/node_modules/dist/vendor 等。"+
+			"查找函数/类型/方法定义优先用 search_symbols；不要用相同参数重复调用。",
 		func(ctx context.Context, a searchArgs) (string, error) {
 			hits, err := SearchCodeWith(ctx, ws, SearchOptions{
 				Pattern:    a.Pattern,
@@ -122,7 +142,7 @@ func buildAll(ws *workspace.Manager) ([]tool.BaseTool, error) {
 				return "", err
 			}
 			if len(hits) == 0 {
-				return "未找到匹配内容", nil
+				return emptySearchHint(a), nil
 			}
 			var out strings.Builder
 			out.WriteString(fmt.Sprintf("共 %d 处命中:\n", len(hits)))

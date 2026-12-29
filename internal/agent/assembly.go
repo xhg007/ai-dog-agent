@@ -163,6 +163,11 @@ func readExcerpt(root, name string, limit int) string {
 // BuiltinExplorerTool 内置 explorer 的分派工具名（与 DispatchToolName 规则一致）。
 const BuiltinExplorerTool = "dispatch_explorer"
 
+// builtinExplorerLimits 内置 explorer 的默认上限（步骤 12 / 工具调用 30 等 work 默认值）。
+func builtinExplorerLimits() Limits {
+	return WorkLimits(agentspec.Budget{}, 0)
+}
+
 // BuildExplorer 构建 explorer 子 Agent（独立上下文，只读工具集 + 项目摘要工具）。
 func BuildExplorer(ctx context.Context, ws *workspace.Manager, cm model.BaseChatModel) (adk.Agent, error) {
 	toolList := tools.ReadOnlyToolset(ws)
@@ -182,6 +187,7 @@ func BuildExplorer(ctx context.Context, ws *workspace.Manager, cm model.BaseChat
 	if err != nil {
 		return nil, err
 	}
+	limits := builtinExplorerLimits()
 
 	return adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:        "dispatch_explorer", // 作为 AgentTool 时即 dispatch 工具名
@@ -191,9 +197,11 @@ func BuildExplorer(ctx context.Context, ws *workspace.Manager, cm model.BaseChat
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
 				Tools:               toolList,
-				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware(), toolGuardMiddleware()},
 			},
 		},
+		MaxIterations:    HardIterationLimit(0, limits.MaxSteps),
+		ModelRetryConfig: retryConfig(limits.MaxRetries),
 	})
 }
 
@@ -210,8 +218,9 @@ func OrchestratorTools(ctx context.Context, ws *workspace.Manager, cm model.Base
 		if err != nil {
 			return nil, fmt.Errorf("构建 explorer 子 Agent 失败: %w", err)
 		}
+		lim := builtinExplorerLimits()
 		toolList = append(toolList, adk.NewAgentTool(ctx, &agentWithIdentity{
-			Agent: explorer, agentID: "explorer",
+			Agent: explorer, agentID: "explorer", limits: &lim,
 		}))
 	}
 	// 写操作工具（write_file / edit_file）：经审批门 + 自动备份
@@ -270,7 +279,7 @@ func BuildOrchestrator(ctx context.Context, ws *workspace.Manager, cm model.Base
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
 				Tools:               orchTools,
-				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware(), toolGuardMiddleware()},
 			},
 			EmitInternalEvents: true, // explorer 的内部事件流转发到主 Agent 事件流
 		},
@@ -300,7 +309,7 @@ func newPlainOrchestrator(ctx context.Context, cm model.BaseChatModel,
 	if len(extraTools) > 0 {
 		cfg.ToolsConfig = adk.ToolsConfig{
 			Tools:               extraTools,
-			ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+			ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware(), toolGuardMiddleware()},
 		}
 	}
 	return adk.NewChatModelAgent(ctx, cfg)

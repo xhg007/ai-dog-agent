@@ -1,45 +1,92 @@
 # ai-dog-agent
 
-桌面端多 Agent 编码开发助手（Windows 优先）。
+桌面端多 Agent 编码开发助手（Windows 优先），技术栈：**MyGo 原生 UI（纯 Go，GPU 绘制）** + **Eino ADK** + **SQLite**。
 
-- **GUI**：MyGo 原生 UI（纯 Go，GPU 绘制，无 HTML/JS/WebView）
-- **Agent 内核**：Eino（ADK 多 Agent 编排 / Graph 工作流）
-- **模型**：OpenAI 兼容协议自填（DeepSeek / Qwen / GLM / OpenAI 通用）
+- **GUI**：MyGo 原生 UI（`github.com/egoist/mygo/ui`，纯 Go 视图与信号，无 HTML/JS/WebView）
+- **Agent 内核**：Eino ADK 多 Agent 编排；主 Agent（Orchestrator）+ 内置 explorer + 项目级 work agent + 后台 agent-smith
+- **模型**：OpenAI 兼容协议自填（DeepSeek / 通义千问 / 智谱 GLM / Kimi / 火山方舟 / 硅基流动 / OpenAI 等），多模型故障切换
 - **工具协议**：MCP Go SDK（stdio / HTTP / SSE）
-- **语言无关**：任何语言/构建系统的项目都可使用；Go 为首个一等支持（devtools 的 Go 文档/概览/检查工具与 Go 符号索引）。非 Go 项目的构建/测试命令需加入 Shell 白名单（或逐次审批）
-- **需求文档**：见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
+- **持久化**：本地 SQLite（`modernc.org/sqlite`，`%AppData%/ai-dog-agent/stats.db`），无 DuckDB 依赖
+- **语言无关**：任何语言/构建系统的项目都可使用；Go 为首个一等支持（devtools 的 Go 文档/概览/检查与 Go 符号索引）
+- **需求文档**：见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)；代码导航见 [CODEGRAPH.md](CODEGRAPH.md)
 
-## 架构要点
+## 特性概览
 
-- **主 Agent（Orchestrator）**：常驻编排，制定计划、分派子 Agent；按项目 Agent 列表动态生成 `dispatch_<name>` 工具。
-- **子 Agent**：配置随项目走（workspace 内 `.aidog/agents/*.yml`），独立上下文 / skill / MCP / function call / 模型；空工具默认只读。
-- **执行上限**：步骤、Token、时间、工具次数、预算、重试六项上限，由 Agent Runtime 统一计数。步骤达到软上限（`max_steps`）时向 Agent 注入收敛提示，超过 2× 硬上限才终止；其余上限超限即终止。
-- **项目级配置**：`.aidog/main.yml`（主 Agent 覆盖与项目 `agent_id`）、`mcp_servers.yml`、`skills.yml` 与全局配置在运行时合并，不写回全局。
-- **Skill 目录**：自动发现 `~/.agents/skills/<name>/SKILL.md` 与 `<项目>/.aidog/skills/<name>/SKILL.md`（项目目录需信任）；frontmatter 支持 `name` / `description` / `enabled`，正文作为指令；目录来源在设置页只读展示，不写回 YAML。
-- **后台 Meta Agent（agent-smith）**：根据失败/中断的任务事件与现有配置，优化或新增项目级 work agent（`.aidog/agents/*.yml`），写操作走审批。
-- **上下文前缀稳定**：系统提示词静态前缀在前、动态内容追加在后，保证提示词缓存命中。
-- **会话持久化**：会话元数据与消息历史按会话落盘 `%AppData%/ai-dog-agent/sessions/*.json`，关闭软件后线程列表与对话记录可恢复，并在后续轮次回放历史。
-- **配置**：设置页提供模型（OpenAI 兼容）、Skills、MCP Server 的可视化编辑；「项目设置」tab 统一编辑项目级子 Agent（`.aidog/agents/*.yml`，含预算与压缩）、主 Agent 覆盖、项目专属 MCP/Skill 与 `.aidog` 信任确认；启用项追加到主 Agent 动态上下文。
-- **模型预设**：设置页「添加预设」内置 DeepSeek / 通义千问 / 智谱 GLM / Kimi / 火山方舟 / 硅基流动 / OpenAI 的官方 Base URL 与候选模型（2026-11-27 按官方文档核对），添加后只需填写 API Key；模型 ID 仍可用「检测模型」刷新。
-- **代码检索**：tree-sitter 多语言符号索引（Go / TypeScript / TSX / JavaScript / Python / Rust / Java / C / C++ / C# / Kotlin / Swift / Ruby / PHP / Bash）；`search_code` 命中附带所属符号，新增 `search_symbols` 工具；按文件 mtime 增量刷新。
-- **devtools**：移植自 [go-dev-mcp](https://github.com/fpt/go-dev-mcp) 的 14 个只读工具（Go/Rust/Python 文档查询、目录树、文件检索、Markdown 标题、Go 包概览与代码检查）；配置中写 `tools: ["devtools"]` 一次启用整组，主 Agent 默认启用。
-- **审查面板**：右侧展示工作区相对 HEAD 的未提交 diff，支持复制与导出 .diff；工作区变更文件列表（A/M/D、增删行数与回滚）与项目目录树在左侧「文件」页，各任务的累计变更（Diff）在左侧「任务」页查看。
-- **自动修复循环**：`run_fix_loop` 在程序内执行「验证 → fixer 子 Agent 修复 → 重测」，默认最多 3 轮；返回每轮摘要与未解决清单。
+- **多 Agent 协作**
+  - 主 Agent 常驻编排，按项目 Agent 列表动态生成 `dispatch_<name>` 工具，并可用 `update_plan` 展示计划、`ask_user` 向用户提问。
+  - 内置 explorer 子 Agent（只读，独立上下文）负责项目探索；项目级 work agent 配置随项目走（`<workspace>/.aidog/agents/*.yml`），独立上下文 / Skill / MCP / 模型 / 预算。
+  - `send_message` 支持同会话子 Agent 私聊（带深度限制，防循环）；`run_fix_loop` 提供「验证 → fixer 修复 → 重测」自动修复循环（默认 3 轮）。
+- **执行上限与预算控制**（`internal/agent/runtime.go`）
+  - 步骤、Token、工具调用、时长、成本、重试六项上限；步骤达到软上限注入收敛提示，硬上限才终止。
+  - 子 Agent 单次运行使用独立 `AgentBudget`（默认 12 步 / 30 次工具调用），不占用主 Agent 配额；主 Agent 与子 Agent 的工具调用达到 60% / 85% 时分别注入预算收敛提示。
+  - 只读工具结果去重（`toolguard.go`）：相同参数的只读调用直接复用缓存，写操作清空缓存，失败结果不缓存。
+  - `search_code` 无命中时返回正则 / glob / `search_symbols` 纠错建议；explorer 提示词内置工具使用纪律（禁止重复检索、优先符号检索、预算过半收敛）。
+- **内置工具**
+  - 只读：`read_file`、`list_files`、`search_code`、`search_symbols`、`git_diff`、`git_status`。
+  - 写操作：`write_file`、`edit_file`（审批门 + 自动备份 + 回滚）。
+  - 执行：`run_shell`（Shell 白名单内免审批，白名单外审批）、`run_fix_loop`。
+  - devtools：14 个只读工具（Go/Rust/Python 文档查询、目录树、文件检索、Markdown 标题、Go 包概览与静态检查），配置中写 `tools: ["devtools"]` 一次启用整组，主 Agent 默认启用。
+- **配置分层与项目信任**
+  - 全局 `%AppData%/ai-dog-agent/config.yml` 与项目级 `.aidog/main.yml`、`mcp_servers.yml`、`skills.yml`、`agents/*.yml` 运行时合并，不写回全局；首次使用项目需确认信任。
+  - Skill 自动发现 `~/.agents/skills/<name>/SKILL.md` 与 `<项目>/.aidog/skills/<name>/SKILL.md`。
+  - 模型预设内置各供应商官方 Base URL 与候选模型，填写 API Key 即可使用；支持「检测模型」刷新模型列表。
+- **原生 UI 能力**（`internal/nativeui`）
+  - 会话线程（事件流、审批卡片、工具调用展示、排队消息、@引用、图片附件）、任务面板、审查面板（工作区 diff / 任务累计 diff、回滚）、文件面板（懒加载、文件预览、语法高亮、VS Code 图标主题）、集成终端（libghostty-vt）、设置页（模型 / Skills / MCP / 项目 / 外观主题与材质）、观测台窗口（trace / span 层级）。
+  - Markdown 扩展：GFM 表格、代码块、mermaid 图表、思维导图、TeX 数学公式。
+- **上下文与可观测性**
+  - 上下文压缩（超过窗口阈值时摘要早期消息、保留最近轮，压缩计入预算）；会话与工具检查点落盘可恢复。
+  - LLM 与工具调用自动生成 span：关闭 / 写入 SQLite / 导出 OTLP/HTTP 三种模式；任务事件、Token 用量与成本按 Agent / 模型归因。
+  - 后台 agent-smith：任务失败/中断后分析事件并提议优化项目级子 Agent 配置（写配置走审批 + 自动备份）。
+- **代码索引**：tree-sitter 多语言符号索引（Go / TypeScript / TSX / JavaScript / Python / Rust / Java / C / C++ / C# / Kotlin / Swift / Ruby / PHP / Bash），`search_code` 命中附带所属符号，`search_symbols` 跨语言检索；按文件 mtime 增量刷新。
 - **多工作区**：项目下拉保存最近使用的多个工作区；每个线程绑定创建时的项目，切换线程自动切换工作区（同一时刻仍只操作一个项目）。
-- **可观测性**：设置页「可观测性」可选三种输出——关闭 / 写入本地 SQLite（spans 表）/ 导出 OTLP/HTTP；LLM 调用与工具执行自动生成 span（重启生效）。观测台「追踪」视图可查看最近 trace 与 span 层级。
-- **Markdown**：助手回复支持 GFM 表格、代码块、列表（remark-gfm）。
+
+## 界面截图
+
+### 主界面与侧边栏
+
+| 最近会话 | 项目 |
+|---|---|
+| ![最近会话](docs/imags/最近.png) | ![项目](docs/imags/项目.png) |
+
+| 文件面板 | 任务面板 |
+|---|---|
+| ![文件面板](docs/imags/文件.png) | ![任务面板](docs/imags/任务.png) |
+
+### 集成终端
+
+![集成终端](docs/imags/终端.png)
+
+### 设置页
+
+| 模型与预设 | 技能 |
+|---|---|
+| ![模型设置](docs/imags/设置.png) | ![技能](docs/imags/技能.png) |
+
+| MCP | 项目设置 |
+|---|---|
+| ![MCP](docs/imags/mcp.png) | ![项目设置](docs/imags/项目设置.png) |
+
+| 安全（Shell 白名单） | 外观 |
+|---|---|
+| ![安全](docs/imags/安全.png) | ![外观](docs/imags/外观.png) |
+
+| 可观测性 | 用量 |
+|---|---|
+| ![可观测性](docs/imags/可观测性.png) | ![用量](docs/imags/用量.png) |
+
+### 帮助
+
+![帮助](docs/imags/帮助.png)
+
+### 观测台
+
+| Agent 协作观测台 | 追踪 |
+|---|---|
+| ![观测](docs/imags/观测.png) | ![追踪](docs/imags/追踪.png) |
 
 ## 开发
 
-数据持久化使用本地 **SQLite**（`modernc.org/sqlite` 纯 Go 驱动，统计库位于
-`%AppData%/ai-dog-agent/stats.db`），不再依赖 DuckDB 动态库或 `-tags=duckdb_use_lib`。
-代码索引的 tree-sitter 绑定仍需要 cgo，构建与测试需 `CGO_ENABLED=1`（Windows 需 MinGW gcc）。
-
-界面是 **MyGo 原生 UI**（`internal/nativeui`，纯 Go 在 GPU 上绘制，不加载 HTML/JS/WebView）：
-主窗口（会话 / 集成终端 / 设置）+ 独立的观测台窗口；配置见 `mygo.json`，图标为 `resources/icon.png`；
-MyGo CLI 以 Go tool 方式固定在 `go.mod`（`go tool mygo`），无需 Node/Bun 前端工具链。
-
-开发与构建：
+环境要求：Go 1.27.3（`go.mod` 要求）、C 编译器（go-tree-sitter 需要 cgo；Windows 可用 MSYS2 MinGW gcc）。
 
 ```powershell
 .\run-dev.ps1        # Windows 开发（go tool mygo dev）
@@ -51,32 +98,38 @@ MyGo CLI 以 Go tool 方式固定在 `go.mod`（`go tool mygo`），无需 Node/
 ./build.sh           # Linux/macOS 构建
 ```
 
-构建脚本会设置 `CGO_ENABLED=1`；`mygo build` 输出到 `build/<os>-<arch>/`。
+- 构建脚本会设置 `CGO_ENABLED=1`；`mygo build` 输出到 `build/<os>-<arch>/`，MyGo CLI 会打包界面所需本地库（如 libghostty-vt）。
+- 运行测试：`CGO_ENABLED=1 go test ./internal/...`。
+- 写完代码静态分析：`.\optimize-go.ps1`（gofmt / gopls quickfix / go fix / go vet / staticcheck，只输出建议不改写文件）。
+- **不要运行 `go mod vendor`**：vendor 不包含 tree-sitter 的 C 头文件，会导致构建报 `tree_sitter/parser.h: No such file or directory`。若本地存在旧的 `vendor/` 目录，请删除它（或设置 `GOFLAGS=-mod=mod`）。
+- 更换应用图标：`.\convert-logo.ps1 -Svg logo.svg`（需 ImageMagick，输出 `resources/icon.png`）。
+- 配置 / 资源：`mygo.json`（应用名、标识、版本、输出目录）、`resources/icon.png`、`resources/<os>-<arch>/`（平台共享库）。
 
-更换应用图标（需 ImageMagick）：
+## 发布
 
-```powershell
-.\convert-logo.ps1 -Svg logo.svg
-```
+发布由 GitHub Actions 自动完成（`.github/workflows/release.yml`）：
 
-脚本会把 SVG 渲染为 `resources/icon.png`（1024×1024），MyGo 构建时据此生成各平台图标。
-
-运行 Go 测试需启用 cgo（tree-sitter）：
+1. 修改 `mygo.json` 中的 `version`；
+2. 推送与版本一致的标签（`v0.2.0` 或 `0.2.0` 均可）：
 
 ```bash
-CGO_ENABLED=1 go test ./internal/...
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-新增依赖后可运行 `go mod tidy`；不要运行 `go mod vendor`。
+工作流会并行打包并自动创建 GitHub Release：
 
-## 里程碑
-
-| 里程碑 | 状态 |
+| 平台 | 产物 |
 |---|---|
-| M0 骨架（module/包结构/config/日志/前端布局） | 完成 |
-| M1 对话内核（llm 工厂 + Eino ADK Runner + 事件流） | 完成 |
-| M2 只读工具 + 项目理解（workspace 隔离 / explorer 子 Agent / go-ast 索引） | 完成 |
-| M3 写操作 + 审批（write/edit + 审批卡片 + 备份回滚 API） | 完成 |
-| M4 执行与修复（run_shell + go_test/vet/build + 白名单 + 回滚 UI） | 完成 |
-| M5 生产化（DuckDB 持久化 + 任务面板 + 断点恢复 + Token 统计 + 模型故障切换） | 完成（OTLP tracing 延后，统计存储已由 DuckDB 迁移到 SQLite） |
-| M6 多 Agent 运行时（阶段 A–F：身份/模型路由/配置分层/Runtime 上限/work agent/动态分派/任务状态机/agent 私聊/agent-smith/上下文压缩/项目配置信任/可靠性收口） | 完成 |
+| Windows | `ai-dog-agent-setup-<version>-amd64.exe` |
+| Linux | `ai-dog-agent-<version>-linux-amd64.tar.gz`、`.deb`、`.rpm` |
+| macOS | `ai-dog-agent-<version>-<arch>.dmg`（按 runner 架构） |
+
+也可在 Actions 页面手动触发 `workflow_dispatch` 并填写标签；标签与 `mygo.json` 的 `version` 不一致时发布任务会失败。
+
+## 文档导航
+
+- [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)：当前需求与架构说明（与实现同步）
+- [CODEGRAPH.md](CODEGRAPH.md)：代码导航图（分层依赖、模块职责、关键数据流与速查表）
+- [AGENTS.md](AGENTS.md)：协作约定、命令与架构速览
+- [docs/README.md](docs/README.md)：文档索引；`docs/superpowers/` 为迁移前的历史设计归档

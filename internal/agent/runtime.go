@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -40,6 +41,12 @@ const (
 
 // stepHintInterval 超过软上限后，每隔多少步再次提示（避免每轮重复膨胀上下文）。
 const stepHintInterval = 4
+
+// 工具调用预算提示阈值（占 MaxToolCalls 比例）：60% 提醒收敛，85% 最后警告。
+const (
+	toolHintFirstRatio = 0.60
+	toolHintFinalRatio = 0.85
+)
 
 // Limits 单次执行的资源上限。
 type Limits struct {
@@ -146,10 +153,26 @@ type LimitError struct {
 	Limit    float64
 	Used     float64
 	Sentinel error
+	Agent    string // 子 Agent 触发时的 agent_id；主 Agent 为空
 }
 
 func (e *LimitError) Error() string {
-	return fmt.Sprintf("%s（上限 %.2f，已用 %.2f）", e.Sentinel.Error(), e.Limit, e.Used)
+	prefix := ""
+	if e.Agent != "" {
+		prefix = "子 Agent " + e.Agent + " "
+	}
+	return fmt.Sprintf("%s%s（上限 %s，已用 %s）", prefix, e.Sentinel.Error(),
+		formatLimitValue(e.Kind, e.Limit), formatLimitValue(e.Kind, e.Used))
+}
+
+// formatLimitValue 按类别格式化上限/用量：计数类显示整数，成本与时长保留两位小数。
+func formatLimitValue(kind LimitKind, v float64) string {
+	switch kind {
+	case LimitSteps, LimitToolCalls, LimitTokens, LimitRetries:
+		return strconv.FormatInt(int64(v), 10)
+	default:
+		return fmt.Sprintf("%.2f", v)
+	}
 }
 
 // Unwrap 支持 errors.Is(err, ErrMaxSteps) 等判断。
@@ -205,14 +228,15 @@ type Execution struct {
 	// hardSteps 步骤硬上限（2× 软上限，至少 +10）：软上限只提示，硬上限才终止执行。
 	hardSteps int
 
-	mu        sync.Mutex
-	steps     int
-	toolCalls int
-	tokens    int64
-	cost      float64
-	hintedAt  int
-	stopErr   error
-	cancel    context.CancelFunc
+	mu            sync.Mutex
+	steps         int
+	toolCalls     int
+	tokens        int64
+	cost          float64
+	hintedAt      int
+	toolHintStage int // 工具预算提示阶段：0 未提示，1 已提示 60%，2 已提示 85%
+	stopErr       error
+	cancel        context.CancelFunc
 }
 
 // StartExecution 创建执行计数器与带超时的执行上下文。
@@ -282,7 +306,7 @@ func (e *Execution) addLLM(usage *model.TokenUsage, priceIn, priceOut float64, c
 	}
 }
 
-// AddToolCall 记录一次工具调用并检查上限。
+// AddToolCall 记录一次主 Agent 的工具调用并检查上限。
 func (e *Execution) AddToolCall() {
 	e.mu.Lock()
 	e.toolCalls++
@@ -294,6 +318,79 @@ func (e *Execution) AddToolCall() {
 	if trip != nil {
 		e.trip(trip)
 	}
+}
+
+// AgentBudget 子 Agent 单次运行（一次 dispatch / 私聊）的独立工具调用预算。
+// 子 Agent 的模型调用不计入主 Agent 步骤上限，其工具调用也按自身 Limits 单独约束，
+// 不再消耗主 Agent 的 MaxToolCalls。
+type AgentBudget struct {
+	limits    Limits
+	mu        sync.Mutex
+	toolCalls int
+	hintStage int
+}
+
+func newAgentBudget(limits Limits) *AgentBudget {
+	return &AgentBudget{limits: limits}
+}
+
+// Add 记录一次工具调用并返回是否超过上限及当前用量。
+func (b *AgentBudget) Add() (used, maxCalls int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.toolCalls++
+	return b.toolCalls, b.limits.MaxToolCalls
+}
+
+// ToolHint 工具预算接近上限时返回收敛提示（60% / 85% 各提示一次）。
+func (b *AgentBudget) ToolHint() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return toolBudgetHint(b.toolCalls, b.limits.MaxToolCalls, &b.hintStage)
+}
+
+// AddSubAgentToolCall 记录一次子 Agent 工具调用：按子 Agent 自身预算检查上限，
+// 不增加主 Agent 的 toolCalls 计数；超限时终止整个执行。
+func (e *Execution) AddSubAgentToolCall(agentID string, b *AgentBudget) {
+	if b == nil {
+		e.AddToolCall()
+		return
+	}
+	used, maxCalls := b.Add()
+	if maxCalls > 0 && used > maxCalls {
+		e.trip(&LimitError{Kind: LimitToolCalls, Limit: float64(maxCalls), Used: float64(used),
+			Sentinel: ErrMaxToolCalls, Agent: agentID})
+	}
+}
+
+// ToolCallHint 主 Agent 工具调用预算接近上限时返回收敛提示（60% / 85% 各提示一次）。
+func (e *Execution) ToolCallHint() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return toolBudgetHint(e.toolCalls, e.limits.MaxToolCalls, &e.toolHintStage)
+}
+
+// toolBudgetHint 计算工具预算提示文本；未到阈值或该阈值已提示过时返回空串。
+func toolBudgetHint(used, maxCalls int, stage *int) string {
+	if maxCalls <= 0 {
+		return ""
+	}
+	next := 0
+	switch {
+	case float64(used) >= toolHintFinalRatio*float64(maxCalls):
+		next = 2
+	case float64(used) >= toolHintFirstRatio*float64(maxCalls):
+		next = 1
+	}
+	if next == 0 || *stage >= next {
+		return ""
+	}
+	*stage = next
+	remaining := max(maxCalls-used, 0)
+	if next == 1 {
+		return fmt.Sprintf("[系统提示] 工具调用已用 %d/%d 次（剩余 %d 次）。请停止重复检索与整文件反复读取，只保留必要调用，开始收敛并准备输出结论。", used, maxCalls, remaining)
+	}
+	return fmt.Sprintf("[系统提示] 工具调用预算即将耗尽：已用 %d/%d 次，仅剩 %d 次。立即停止探索，基于已有结果完成最重要的结论；不要重复相同调用。", used, maxCalls, remaining)
 }
 
 // trip 记录首个终止原因并取消执行上下文（只生效一次）。

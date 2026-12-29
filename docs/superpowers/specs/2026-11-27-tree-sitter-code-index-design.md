@@ -1,5 +1,7 @@
 # Tree-sitter 多语言代码索引设计
 
+> ⚠️ 历史归档（迁移前文档）：构建背景中的 DuckDB / Wails3 等描述已不代表当前实现；索引实现本身仍有效，现状见 `README.md`、`docs/REQUIREMENTS.md`、`CODEGRAPH.md`。
+
 日期：2026-11-27
 状态：已实现（2026-11-27）
 

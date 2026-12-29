@@ -64,6 +64,8 @@ func BuildWorkAgent(ctx context.Context, deps WorkAgentDeps, spec agentspec.Spec
 	if err != nil {
 		return nil, err
 	}
+	// 子 Agent 工具预算软提示（60%/85% 阈值）随模型输入注入。
+	cm = withToolCallingBudgetHint(cm)
 	// Token 预算未显式配置时随该 Agent 所用模型的上下文窗口放大
 	limits := WorkLimits(spec.Budget, modelCfg.EffectiveContextWindow())
 
@@ -113,7 +115,7 @@ func BuildWorkAgent(ctx context.Context, deps WorkAgentDeps, spec agentspec.Spec
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
 				Tools:               toolList,
-				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware()},
+				ToolCallMiddlewares: []compose.ToolMiddleware{toolErrorMiddleware(), toolGuardMiddleware()},
 			},
 		},
 		MaxIterations:    HardIterationLimit(spec.MaxTurns, limits.MaxSteps),

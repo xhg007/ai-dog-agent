@@ -145,8 +145,10 @@ func (r *Registry) SendMessage(ctx context.Context, sessionID, from string,
 	target.mu.Lock()
 	defer target.mu.Unlock()
 
-	// 注入 work agent 身份：工具事件/审批归属与实际模型用量
-	ctx = withAgentIdentity(ctx, target.spec.AgentID, target.model)
+	// 注入 work agent 身份：工具事件/审批归属与实际模型用量；
+	// 每次私聊调用使用该 Agent 自身的工具调用预算。
+	lim := WorkLimits(target.spec.Budget, target.model.EffectiveContextWindow())
+	ctx = withAgentIdentity(ctx, target.spec.AgentID, target.model, &lim)
 
 	// 私聊历史超过窗口阈值时先压缩（保留最近轮，早期消息摘要）
 	if ShouldCompress(target.history, target.model.EffectiveContextWindow(), target.spec.Context.EffectiveThreshold()) {

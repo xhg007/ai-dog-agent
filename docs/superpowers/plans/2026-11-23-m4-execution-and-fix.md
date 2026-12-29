@@ -1,5 +1,7 @@
 # M4 执行与修复 实施计划
 
+> ⚠️ 历史归档（迁移前文档）：文中 Wails3 / React / DuckDB / frontend 等描述已不代表当前实现；现状见 `README.md`、`docs/REQUIREMENTS.md`、`CODEGRAPH.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 交付 FR-3（go_test/go_vet/go_build + run_shell + 输出保护）与 FR-4.2/4.5（Shell 白名单 + 失败回滚 UI），主 Agent 具备「测试失败 → 分析 → 修复 → 重测」能力。

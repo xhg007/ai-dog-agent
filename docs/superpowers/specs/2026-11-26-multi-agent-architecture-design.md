@@ -1,5 +1,7 @@
 # 多 Agent 协作、Agent Runtime 与任务状态机设计
 
+> ⚠️ 历史归档（迁移前文档）：文中 Wails3 / React / DuckDB / frontend 等描述已不代表当前实现；现状见 `README.md`、`docs/REQUIREMENTS.md`、`CODEGRAPH.md`。
+
 日期：2026-11-26
 状态：阶段 A–E 已实现（2026-11-26）。实施记录见
 `docs/superpowers/plans/2026-11-26-multi-agent-runtime.md`。

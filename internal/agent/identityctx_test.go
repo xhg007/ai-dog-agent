@@ -82,7 +82,7 @@ func TestWithAgentIdentityDisablesTap(t *testing.T) {
 	}
 
 	// 子 Agent ctx：同一模型也不得再追加到主对话 tap
-	child := withAgentIdentity(parent, "explorer", config.ModelConfig{})
+	child := withAgentIdentity(parent, "explorer", config.ModelConfig{}, nil)
 	if got := drainModelStream(child, t, m); got != "内部推理" {
 		t.Fatalf("子 Agent 内容 = %q", got)
 	}

@@ -33,8 +33,9 @@ mygo.App.SetLanguages("zh-Hans")
 | `convert-logo.ps1` / `logo.svg` | SVG 转 `resources/icon.png`（需 ImageMagick） |
 | `resources/` | 应用图标与 `<os>-<arch>/` 平台共享库（构建时随包打包） |
 | `skills-lock.json` | 技能源锁定清单（来源仓库 / commit / 哈希 / 安装模式） |
-| `docs/REQUIREMENTS.md` | 需求文档；`docs/superpowers/` 存放计划与规格草稿 |
-| `vendor/` | 依赖副本（保持现状，不要 `go mod vendor` 再生成） |
+| `docs/REQUIREMENTS.md` | 当前需求与架构说明（同步实现）；`docs/README.md` 为文档索引；`docs/superpowers/` 为迁移前历史归档 |
+| `.github/workflows/release.yml` | 推送标签（`v*` / `[0-9]*`）或手动触发：三平台打包并自动发布 GitHub Release |
+| `vendor/` | 历史残留（不完整，缺 tree-sitter 头文件）：构建前应删除或设 `GOFLAGS=-mod=mod`；不要运行 `go mod vendor` |
 
 测试约定：标准库 `testing`、与源码同包的 `*_test.go`，多个包含 `regression_test.go`（中文测试名描述意图）；运行 `CGO_ENABLED=1 go test ./internal/...`。
 
@@ -90,7 +91,7 @@ graph TD
 | `chat.go` | `ChatService`：会话生命周期（`NewSession` / `ListSessions` / `DeleteSession` / `SendMessage` / `Cancel`）、`initAgentLocked` 装配主 Agent（模型链、`buildDispatchTools`、`send_message` / `update_plan` / `ask_user` 工具）、任务基线（`beginTaskBaseline` / `finalizeTaskDiff`）、`maybeRunSmith` 后台优化触发 |
 | `assembly.go` | 主 Agent 装配：`BuildProjectContext`、`BuildExplorer`（内置 explorer 子 Agent）、`OrchestratorTools`、`BuildOrchestrator`、`newPlainOrchestrator`（无 workspace 纯对话） |
 | `workagent.go` | `BuildWorkAgent` 按 `agentspec.Spec` 构建项目子 Agent；`DispatchToolName` 生成 `dispatch_<name>` 工具名；MCP/Skill 按引用筛选 |
-| `runtime.go` | 执行上限引擎：`Limits` / `StartExecution` / `Usage`；`MainLimits` / `WorkLimits` / `HardIterationLimit`；`ClassifyModelError`；默认值 `DefaultWorkMaxSteps=12` 等 |
+| `runtime.go` | 执行上限引擎：`Limits` / `StartExecution` / `Usage`；`MainLimits` / `WorkLimits` / `HardIterationLimit`；`AgentBudget`（子 Agent 单次运行独立工具预算）；工具调用 60%/85% 软提示；`ClassifyModelError`；默认值 `DefaultWorkMaxSteps=12` 等 |
 | `messaging.go` | agent-to-agent 私聊：`send_message` 工具，嵌套深度限制（`MaxMessageDepth=4`），防 A→B→A 循环 |
 | `registry.go` | `Registry` / `Session`：同会话各 Agent 实例注册与并发串行化 |
 | `smith.go` | 后台 Meta Agent（agent-smith）：`NewSmith` / `SmithTrigger`，根据失败/中断任务优化 `.aidog/agents/*.yml`（写操作走审批） |
@@ -99,9 +100,10 @@ graph TD
 | `compress.go` | 上下文压缩：`EstimateTokens` / `ShouldCompress` / `CompressHistory` |
 | `plan.go` | `UpdatePlanTool`：`update_plan` 工具（计划卡片，事件 `EvPlanUpdate`） |
 | `question.go` | `AskUserTool`：`ask_user` 工具（经 `question.Manager`，事件 `EvQuestionRequest`） |
-| `callback.go` | Eino 全局 callbacks：用量/成本计数与落库（`RegisterObsHandler`） |
-| `identity.go` / `identityctx.go` | Agent 唯一 ID（项目级固化）与请求上下文注入（`agent_id` 字段归因） |
-| `delta_tap.go` / `budget.go` | 流式增量旁路；步骤软上限收敛提示模型（`stepHintModel`） |
+| `callback.go` | Eino 全局 callbacks：用量/成本计数与落库（`RegisterObsHandler`）；主 Agent 与子 Agent（`AgentBudget`）工具调用分别计数 |
+| `identity.go` / `identityctx.go` | Agent 唯一 ID（项目级固化）与请求上下文注入（`agent_id` 字段归因；子 Agent 每次运行注入独立预算与去重缓存） |
+| `delta_tap.go` / `budget.go` | 流式增量旁路；步骤/工具预算软上限收敛提示模型（`stepHintModel` / `stepHintToolModel`，60%/85% 阈值） |
+| `toolguard.go` | 只读工具结果去重中间件 `toolGuardMiddleware`：相同参数的只读调用复用缓存结果，写操作清空缓存；失败结果不缓存 |
 | `prompts.go` | `PromptData` / `DispatchInfo`：稳定前缀 + 动态尾部（Skills / MCP / 子 Agent 文本） |
 | `store.go` / `agentchat_store.go` | 会话落盘（`%AppData%/ai-dog-agent/sessions/`）与子 Agent 私聊历史 |
 | `builderrors.go` / `toolerror.go` / `waiter.go` | 构建错误解析（`ParseBuildErrors`）、工具错误分类、异步等待 |

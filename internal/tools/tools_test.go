@@ -457,3 +457,17 @@ func TestSearchCodeGrepBackend(t *testing.T) {
 		t.Fatalf("grep 应只命中 src/a.go，got %+v", hits)
 	}
 }
+
+// TestEmptySearchHint 无命中提示给出正则/glob/工具选择建议，避免模型重复相同检索。
+func TestEmptySearchHint(t *testing.T) {
+	regexHint := emptySearchHint(searchArgs{Pattern: "^func [^t]ype", Glob: "internal/nativeui/app.go", IsRegex: true})
+	for _, want := range []string{"RE2", "internal/**/*.go", "search_symbols", "不要用完全相同的参数重复检索"} {
+		if !strings.Contains(regexHint, want) {
+			t.Fatalf("正则/带 glob 无命中提示缺少 %q: %s", want, regexHint)
+		}
+	}
+	literalHint := emptySearchHint(searchArgs{Pattern: "foo"})
+	if !strings.Contains(literalHint, "is_regex=true") || !strings.Contains(literalHint, "加 glob") {
+		t.Fatalf("字面量/无 glob 提示不符: %s", literalHint)
+	}
+}

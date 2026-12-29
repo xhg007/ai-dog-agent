@@ -606,7 +606,7 @@ func (s *ChatService) buildDispatchTools(ctx context.Context, sess *chatSession,
 			}
 		}
 		out = append(out, adk.NewAgentTool(ctx, &agentWithIdentity{
-			Agent: wa.Agent, agentID: spec.AgentID, model: wa.Model, lock: lock,
+			Agent: wa.Agent, agentID: spec.AgentID, model: wa.Model, limits: &wa.Limits, lock: lock,
 		}))
 		infos = append(infos, DispatchInfo{Name: wa.ToolName, Description: spec.Description})
 	}
@@ -832,7 +832,7 @@ func (s *ChatService) runTurn(ctx context.Context, sess *chatSession) {
 		SessionID: sessionID, TaskID: taskID, Snapshot: snapshot,
 		AgentID: agentID, ModelID: modelCfg.ID, ModelName: modelCfg.Name,
 		PriceIn: modelCfg.PriceIn, PriceOut: modelCfg.PriceOut,
-		Exec: exec, Usage: usageWait,
+		Exec: exec, Usage: usageWait, Guard: newToolCallGuard(),
 	}), tap)
 	iter := exec.Run(runCtx, sess.runner, input)
 	var sb []byte

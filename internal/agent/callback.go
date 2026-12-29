@@ -47,6 +47,12 @@ type obsInfo struct {
 	// 不计入主 Agent 的步骤上限（子 Agent 的迭代由各自 ADK MaxIterations 限制）。
 	SubAgent bool
 
+	// Budget 子 Agent 本次运行的独立工具调用预算；主 Agent 为 nil（使用 Exec 上限）。
+	Budget *AgentBudget
+
+	// Guard 本次运行的只读工具结果缓存（去重）；nil 时不去重。
+	Guard *toolCallGuard
+
 	// Usage 等待流式 usage 采集完成：runTurn 在终止判定前等待，
 	// 保证最后一次模型调用的 token 能触发当轮预算超限。
 	Usage *asyncWaiter
@@ -210,7 +216,11 @@ func newObsHandler(tasks *task.Manager) callbacks.Handler {
 
 		case components.ComponentOfTool:
 			if oi != nil && oi.Exec != nil {
-				oi.Exec.AddToolCall()
+				if oi.SubAgent {
+					oi.Exec.AddSubAgentToolCall(oi.AgentID, oi.Budget)
+				} else {
+					oi.Exec.AddToolCall()
+				}
 			}
 			tin := tool.ConvCallbackInput(input)
 			args := ""

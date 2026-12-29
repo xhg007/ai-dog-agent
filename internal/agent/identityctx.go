@@ -15,8 +15,9 @@ import (
 	"ai-dog-agent/internal/llm"
 )
 
-// withAgentIdentity 为 work agent 运行上下文注入 AgentID 与实际模型信息。
-func withAgentIdentity(ctx context.Context, agentID string, mc config.ModelConfig) context.Context {
+// withAgentIdentity 为 work agent 运行上下文注入 AgentID、实际模型信息，
+// 以及本次运行的独立工具调用预算与去重缓存。
+func withAgentIdentity(ctx context.Context, agentID string, mc config.ModelConfig, limits *Limits) context.Context {
 	// 子 Agent 与主 Agent 可能共用同一个 tap 包装模型（内置 explorer）：
 	// 清除流式旁路，避免子 Agent 的推理文本以 chat_delta 混入主回复气泡。
 	ctx = llm.WithoutTap(ctx)
@@ -25,6 +26,10 @@ func withAgentIdentity(ctx context.Context, agentID string, mc config.ModelConfi
 		cp := *oi
 		cp.AgentID = agentID
 		cp.SubAgent = true
+		cp.Guard = newToolCallGuard()
+		if limits != nil {
+			cp.Budget = newAgentBudget(*limits)
+		}
 		if mc.ID != "" {
 			cp.ModelID = mc.ID
 			cp.ModelName = mc.Name
@@ -42,6 +47,8 @@ type agentWithIdentity struct {
 	adk.Agent
 	agentID string
 	model   config.ModelConfig
+	// limits 子 Agent 自身的执行上限（工具调用按此单独约束）；nil 时使用主上限。
+	limits *Limits
 	// lock 与私聊共享（Session.mu）：同一 Agent 的 dispatch 与私聊串行执行，
 	// 避免两份运行同时改动同一上下文/工具状态。explorer 等不注册会话的 Agent 为 nil。
 	lock *sync.Mutex
@@ -49,7 +56,7 @@ type agentWithIdentity struct {
 
 func (a *agentWithIdentity) Run(ctx context.Context, input *adk.AgentInput,
 	opts ...adk.AgentRunOption) *adk.AsyncIterator[*adk.AgentEvent] {
-	ctx = withAgentIdentity(ctx, a.agentID, a.model)
+	ctx = withAgentIdentity(ctx, a.agentID, a.model, a.limits)
 	if a.lock == nil {
 		return a.Agent.Run(ctx, input, opts...)
 	}

@@ -1,5 +1,7 @@
 # 多 Agent 运行时实施计划（阶段 A–E）
 
+> ⚠️ 历史归档（迁移前文档）：文中 Wails3 / React / DuckDB / frontend 等描述已不代表当前实现；现状见 `README.md`、`docs/REQUIREMENTS.md`、`CODEGRAPH.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 按设计文档阶段 A 落地 work agent 运行时与 Agent Runtime：身份分离、模型路由、配置分层、六项执行上限、独立工具/MCP/Skill/上下文、主 Agent 动态分派。阶段 B–E 留待后续批次。

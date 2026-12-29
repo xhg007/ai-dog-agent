@@ -1,5 +1,7 @@
 # 后端加固与全 API 适配 · 设计说明
 
+> ⚠️ 历史归档（迁移前文档）：文中 Wails3 / React / DuckDB / frontend 等描述已不代表当前实现；现状见 `README.md`、`docs/REQUIREMENTS.md`、`CODEGRAPH.md`。
+
 日期：2026-11-25
 状态：已实现（未提交）
 
