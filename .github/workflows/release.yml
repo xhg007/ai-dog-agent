@@ -102,8 +102,8 @@ jobs:
           tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
           version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' mygo.json | head -n1)
           echo "标签: $tag，mygo.json version: $version"
-          # 标签允许带或不带 v 前缀：v0.2.0 / 0.2.0 均视为 0.2.0
-          if [ "${tag#v}" != "$version" ]; then
+          # 标签与 version 均兼容带或不带 v 前缀：v0.2.1 / 0.2.1 等价
+          if [ "${tag#v}" != "${version#v}" ]; then
             echo "::error::发布标签 $tag 与 mygo.json 中的 version（$version）不一致，请先修改 mygo.json 再打标签"
             exit 1
           fi
